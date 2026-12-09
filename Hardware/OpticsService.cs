@@ -25,6 +25,17 @@ public sealed class OpticsService : IDisposable
         _bus = bus;
     }
 
+    public bool HasLiveFrame
+    {
+        get
+        {
+            lock (_frameLock)
+            {
+                return _latestFrame is not null && !_latestFrame.Empty();
+            }
+        }
+    }
+
     public void Start()
     {
         lock (_lifecycleLock)

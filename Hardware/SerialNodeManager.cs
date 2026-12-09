@@ -28,6 +28,13 @@ public sealed class SerialNodeManager : IDisposable
         _bus.Emit("TX_ARM_STATE", new { armed });
     }
 
+    public IReadOnlyList<string> GetOpenPortNames()
+        => _ports
+            .Where(kv => kv.Value.IsOpen)
+            .Select(kv => kv.Key)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     public string ListPorts()
     {
         const string tool = "SerialNodeManager.ListPorts";

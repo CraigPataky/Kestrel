@@ -443,8 +443,11 @@ public sealed class AgentLoopEngine : IDisposable
 
     private List<ChatMessage> BuildInitialConversation(string objective, WakeSnapshot wake)
     {
+        var nowLocal = DateTimeOffset.Now;
+
         var userPrompt =
-            $"Wake time (UTC): {DateTimeOffset.UtcNow:O}\n" +
+            $"Wake time (Local): {nowLocal:yyyy-MM-dd HH:mm:ss zzz} ({TimeZoneInfo.Local.Id})\n" +
+            $"Wake time (UTC): {nowLocal.ToUniversalTime():O}\n" +
             $"Wake reason: {wake.WakeReason}\n" +
             $"Current objective: {objective}\n" +
             $"Persisted wake objective: {wake.WakeObjective}\n" +

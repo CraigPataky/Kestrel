@@ -72,4 +72,41 @@ public sealed partial class AgentTools
 
         return _fs.SearchFiles(query, relativePath, caseSensitive, maxMatches);
     }
+
+    [Description("Compress a sandbox file or subdirectory into a .zip archive inside the sandbox.")]
+    public string ZipFiles(
+        [Description("File or directory relative to the sandbox root to compress (no 'sandbox/' prefix, or empty string for the sandbox root).")] string sourcePath,
+        [Description("Output .zip path relative to the sandbox root (e.g. 'archives/bundle.zip'). Cannot be inside system/.")] string zipRelativePath,
+        [Description("Set true to overwrite if zipRelativePath already exists; false (default) fails if it exists.")] bool overwrite = false)
+    {
+        if (!string.IsNullOrEmpty(sourcePath) && !_fs.IsAllowed(sourcePath))
+            return $"ERR_PATH_NOT_ALLOWED: {sourcePath}";
+
+        if (!_fs.IsAllowed(zipRelativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {zipRelativePath}";
+
+        if (_fs.IsSystemPath(zipRelativePath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {zipRelativePath}";
+
+        return _fs.ZipFiles(sourcePath, zipRelativePath, overwrite);
+    }
+
+    [Description("Extract a .zip archive inside the sandbox safely (enforces sandbox path limits, blocks zip-slip and protected system/ paths).")]
+    public string UnzipFile(
+        [Description("Path to the .zip file relative to the sandbox root without a 'sandbox/' prefix (e.g. 'inbox/job.zip').")] string zipRelativePath,
+        [Description("Optional target subdirectory relative to the sandbox root (e.g. 'jobs/job_01'); leave empty to extract relative to the sandbox root.")] string destinationDir = "",
+        [Description("Set true to overwrite existing files; false (default) skips files that already exist.")] bool overwrite = false)
+    {
+        if (!_fs.IsAllowed(zipRelativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {zipRelativePath}";
+
+        if (!string.IsNullOrWhiteSpace(destinationDir) && !_fs.IsAllowed(destinationDir))
+            return $"ERR_PATH_NOT_ALLOWED: {destinationDir}";
+
+        if (!string.IsNullOrWhiteSpace(destinationDir) && _fs.IsSystemPath(destinationDir))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {destinationDir}";
+
+        return _fs.UnzipFile(zipRelativePath, destinationDir, overwrite);
+    }
+
 }

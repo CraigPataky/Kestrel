@@ -1,7 +1,8 @@
 
-using System.IO;
-using System.Text.Json;
 using Kestrel.Config;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json;
 
 namespace Kestrel.Memory;
 
@@ -344,6 +345,245 @@ public sealed class SandboxFileSystem
             var target = ResolveSafePath(relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.AppendAllText(target, line + Environment.NewLine);
+        }
+    }
+
+    public string ZipFiles(string sourcePath, string zipRelativePath, bool overwrite = false)
+    {
+        const int maxEntries = 500;
+        const long maxTotalBytes = 100L * 1024 * 1024;
+
+        if (!IsAllowed(zipRelativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {zipRelativePath}";
+
+        if (!string.Equals(Path.GetExtension(zipRelativePath), ".zip", StringComparison.OrdinalIgnoreCase))
+            return $"ERR_NOT_A_ZIP: Target path '{zipRelativePath}' must end with '.zip'.";
+
+        if (!string.IsNullOrEmpty(sourcePath) && !IsAllowed(sourcePath))
+            return $"ERR_PATH_NOT_ALLOWED: {sourcePath}";
+
+        lock (_fsGate)
+        {
+            var targetZip = ResolveSafePath(zipRelativePath);
+            if (IsProtectedSystemPath(targetZip))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {zipRelativePath}";
+
+            if (File.Exists(targetZip) && !overwrite)
+                return $"ERR_FILE_EXISTS: {zipRelativePath} already exists. Set overwrite=true to replace it.";
+
+            var sourceFull = string.IsNullOrEmpty(sourcePath)
+                ? RootPath
+                : ResolveSafePath(sourcePath);
+
+            List<(string FullPath, string EntryName)> items = [];
+
+            if (File.Exists(sourceFull))
+            {
+                items.Add((sourceFull, Path.GetFileName(sourceFull)));
+            }
+            else if (Directory.Exists(sourceFull))
+            {
+                foreach (var file in Directory.GetFiles(sourceFull, "*", SearchOption.AllDirectories)
+                             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (string.Equals(file, targetZip, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (file.EndsWith(".kestrel_tmp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    var entryName = Path.GetRelativePath(sourceFull, file).Replace('\\', '/');
+                    items.Add((file, entryName));
+                }
+            }
+            else
+            {
+                return $"ERR_PATH_NOT_FOUND: {sourcePath}";
+            }
+
+            if (items.Count == 0)
+                return $"ERR_ZIP_EMPTY_SOURCE: No files found to compress under '{sourcePath}'.";
+
+            if (items.Count > maxEntries)
+                return $"ERR_ZIP_TOO_MANY_ENTRIES: {items.Count} files exceeds limit of {maxEntries}.";
+
+            long rawTotal = 0;
+            foreach (var (fullPath, _) in items)
+            {
+                rawTotal += new FileInfo(fullPath).Length;
+                if (rawTotal > maxTotalBytes)
+                    return $"ERR_ZIP_TOO_LARGE: Source files exceed {maxTotalBytes} byte uncompressed limit.";
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(targetZip)!);
+            var tempZip = targetZip + ".kestrel_tmp";
+
+            try
+            {
+                using (var archive = ZipFile.Open(tempZip, ZipArchiveMode.Create))
+                {
+                    foreach (var (fullPath, entryName) in items)
+                    {
+                        archive.CreateEntryFromFile(fullPath, entryName, CompressionLevel.Optimal);
+                    }
+                }
+
+                File.Move(tempZip, targetZip, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                TryDeleteFileQuietly(tempZip);
+                return $"ERR_ZIP_FAILED: {ex.Message}";
+            }
+
+            var compressedBytes = new FileInfo(targetZip).Length;
+            return JsonSerializer.Serialize(new
+            {
+                sourcePath = string.IsNullOrEmpty(sourcePath) ? "(sandbox root)" : sourcePath.Replace('\\', '/'),
+                zipFile = zipRelativePath.Replace('\\', '/'),
+                entryCount = items.Count,
+                uncompressedBytes = rawTotal,
+                compressedBytes
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
+    }
+
+    public string UnzipFile(string zipRelativePath, string destinationDir = "", bool overwrite = false)
+    {
+        const int maxEntries = 500;
+        const long maxSingleEntryBytes = 50L * 1024 * 1024;
+        const long maxTotalBytes = 100L * 1024 * 1024;
+        const int maxReportedFiles = 50;
+
+        if (!IsAllowed(zipRelativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {zipRelativePath}";
+
+        if (!string.IsNullOrWhiteSpace(destinationDir) && !IsAllowed(destinationDir))
+            return $"ERR_PATH_NOT_ALLOWED: {destinationDir}";
+
+        lock (_fsGate)
+        {
+            var fullZip = ResolveSafePath(zipRelativePath);
+            if (!File.Exists(fullZip))
+                return $"ERR_FILE_NOT_FOUND: {zipRelativePath}";
+
+            var trimmedDest = destinationDir.Trim().TrimEnd('/', '\\');
+            if (!string.IsNullOrEmpty(trimmedDest) && IsProtectedSystemPath(ResolveSafePath(trimmedDest)))
+                return $"ERR_PROTECTED_SYSTEM_PATH: Cannot extract into '{destinationDir}'.";
+
+            using var archive = ZipFile.OpenRead(fullZip);
+            if (archive.Entries.Count > maxEntries)
+                return $"ERR_ZIP_TOO_MANY_ENTRIES: Archive contains {archive.Entries.Count} entries (limit {maxEntries}).";
+
+            long declaredTotal = 0;
+            var plannedEntries = new List<(ZipArchiveEntry Entry, string RelOut, string FullOut)>();
+
+            foreach (var entry in archive.Entries)
+            {
+                var normalizedEntry = entry.FullName;
+                bool isDirectoryEntry = string.IsNullOrEmpty(entry.Name) &&
+                                        (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'));
+
+                var relOut = string.IsNullOrEmpty(trimmedDest)
+                    ? normalizedEntry.TrimEnd('/', '\\')
+                    : string.IsNullOrEmpty(normalizedEntry)
+                        ? trimmedDest
+                        : $"{trimmedDest}/{normalizedEntry.TrimEnd('/', '\\')}";
+
+                if (string.IsNullOrEmpty(relOut) || !IsAllowed(relOut))
+                    return $"ERR_ZIP_ENTRY_NOT_ALLOWED: Archive entry '{entry.FullName}' resolves to a disallowed path.";
+
+                var fullOut = ResolveSafePath(relOut);
+                if (IsProtectedSystemPath(fullOut))
+                    return $"ERR_ZIP_SYSTEM_PATH_BLOCKED: Archive entry '{entry.FullName}' targets protected system/ directory.";
+
+                if (isDirectoryEntry)
+                    continue;
+
+                if (entry.Length > maxSingleEntryBytes)
+                    return $"ERR_ZIP_ENTRY_TOO_LARGE: Entry '{entry.FullName}' ({entry.Length} bytes) exceeds single-file limit.";
+
+                declaredTotal += entry.Length;
+                if (declaredTotal > maxTotalBytes)
+                    return $"ERR_ZIP_TOO_LARGE: Uncompressed archive size exceeds {maxTotalBytes} byte limit.";
+
+                plannedEntries.Add((entry, relOut.Replace('\\', '/'), fullOut));
+            }
+
+            long actualTotalBytes = 0;
+            int extractedCount = 0;
+            int skippedCount = 0;
+            var extractedFiles = new List<string>();
+            var buffer = new byte[64 * 1024];
+
+            foreach (var (entry, relOut, fullOut) in plannedEntries)
+            {
+                if (File.Exists(fullOut) && !overwrite)
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(fullOut)!);
+                var tempOut = fullOut + ".kestrel_tmp";
+                long entryBytes = 0;
+
+                try
+                {
+                    using (var inStream = entry.Open())
+                    using (var outStream = File.Create(tempOut))
+                    {
+                        int read;
+                        while ((read = inStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            entryBytes += read;
+                            actualTotalBytes += read;
+
+                            if (entryBytes > maxSingleEntryBytes || actualTotalBytes > maxTotalBytes)
+                                throw new InvalidOperationException("Uncompressed size exceeded safety limit during extraction.");
+
+                            outStream.Write(buffer, 0, read);
+                        }
+                    }
+
+                    File.Move(tempOut, fullOut, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    TryDeleteFileQuietly(tempOut);
+                    return $"ERR_UNZIP_FAILED: Failed extracting '{entry.FullName}': {ex.Message}";
+                }
+
+                extractedCount++;
+                if (extractedFiles.Count < maxReportedFiles)
+                    extractedFiles.Add(relOut);
+            }
+
+            return JsonSerializer.Serialize(new
+            {
+                zipFile = zipRelativePath.Replace('\\', '/'),
+                destinationDir = string.IsNullOrEmpty(trimmedDest) ? "(sandbox root)" : trimmedDest.Replace('\\', '/'),
+                extractedCount,
+                skippedCount,
+                totalBytes = actualTotalBytes,
+                truncatedList = extractedCount > maxReportedFiles,
+                files = extractedFiles
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
+    }
+
+    private static void TryDeleteFileQuietly(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
         }
     }
 
