@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>KESTREL // TELEMETRY CONSOLE</title>
+<style>
+  :root {
+    --bg-chassis: #141619;
+    --bg-slab: #1B1E23;
+    --bg-recess: #0F1114;
+    --border-hairline: #2E343D;
+    --amber: #FFB000;
+    --amber-dim: #7A5400;
+    --text-main: #E2E4E9;
+    --text-muted: #6E7681;
+    --red-alert: #D93829;
+  }
+  * { box-sizing: border-box; border-radius: 0 !important; margin: 0; padding: 0; }
+  body {
+    background: var(--bg-chassis);
+    color: var(--text-main);
+    font-family: 'Consolas', 'JetBrains Mono', monospace;
+    font-size: 12px;
+    height: 100vh;
+    display: grid;
+    grid-template-rows: 42px 36px 1fr 48px;
+    border: 1px solid var(--border-hairline);
+    user-select: none;
+  }
+  /* Top Title & Window Drag Bar */
+  header {
+    background: var(--bg-slab);
+    border-bottom: 2px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    -webkit-app-region: drag;
+  }
+  .callsign { color: var(--amber); font-weight: bold; letter-spacing: 2px; font-size: 14px; }
+  .win-controls { -webkit-app-region: no-drag; display: flex; gap: 6px; }
+  button {
+    background: var(--bg-recess);
+    color: var(--text-main);
+    border: 1px solid var(--border-hairline);
+    padding: 4px 10px;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  button:hover { border-color: var(--amber); color: var(--amber); }
+  /* Hardware E-STOP & Arming Strip */
+  .safety-bar {
+    background: var(--bg-recess);
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+  }
+  .estop-btn {
+    background: var(--red-alert);
+    color: #FFF;
+    border: 1px solid #FF6B5E;
+    font-weight: bold;
+    padding: 4px 18px;
+    letter-spacing: 2px;
+  }
+  .estop-btn:hover { background: #FF2A1A; color: #FFF; }
+  /* Main Monolithic 3-Column Slab Grid */
+  main {
+    display: grid;
+    grid-template-columns: 320px 1fr 360px;
+    gap: 2px;
+    background: var(--border-hairline);
+    overflow: hidden;
+  }
+  .slab {
+    background: var(--bg-slab);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .slab-header {
+    background: var(--bg-recess);
+    border-bottom: 1px solid var(--border-hairline);
+    padding: 6px 10px;
+    color: var(--amber);
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .log-feed {
+    flex: 1;
+    padding: 8px;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.5;
+    user-select: text;
+  }
+  .loop-controls {
+    display: flex;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-hairline);
+    background: var(--bg-recess);
+    align-items: center;
+  }
+  .loop-controls input {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .entry { border-bottom: 1px solid #22262C; padding: 4px 0; }
+  .ts { color: var(--text-muted); }
+  .tag-rx { color: #4CC9F0; }
+  .tag-tx { color: var(--amber); }
+  .tag-alert { color: var(--red-alert); font-weight: bold; }
+  .tag-call { color: #4CC9F0; }
+  .tag-ok { color: #74D680; }
+  .tag-err { color: var(--red-alert); font-weight: bold; }
+  .compact-feed { max-height: 120px; border-bottom: 1px solid var(--border-hairline); }
+  .trace-feed { flex: 1; min-height: 180px; }
+  .trace-block {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+  }
+  /* Optical Reticle Viewport */
+  .optics-box {
+    height: 220px;
+    background: #08090B;
+    border-bottom: 1px solid var(--border-hairline);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+  }
+  .optics-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: #08090B;
+  }
+  .optics-standby {
+    position: relative;
+    z-index: 1;
+  }
+  .reticle {
+    position: absolute;
+    width: 80px; height: 80px;
+    border: 1px solid rgba(255, 176, 0, 0.35);
+    pointer-events: none;
+    z-index: 2;
+  }
+  /* Bottom Mail Dispatch Bar */
+  footer {
+    background: var(--bg-slab);
+    border-top: 2px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+  }
+  input {
+    background: var(--bg-recess);
+    border: 1px solid var(--border-hairline);
+    color: var(--text-main);
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 12px;
+  }
+  input:focus { outline: none; border-color: var(--amber); }
+</style>
+</head>
+<body>
+  <header>
+    <div class="callsign">KESTREL-01 // EMBODIED HARNESS TELEMETRY</div>
+    <div id="chrono-status" style="color: var(--amber);">STATE: ACTIVE // CHRONO READY</div>
+    <div class="win-controls">
+      <button onclick="bridge.ForceWake()">FORCE WAKE</button>
+      <button onclick="startLoop()">START LOOP</button>
+      <button onclick="stopLoop()">STOP LOOP</button>
+    </div>
+  </header>
+
+  <div class="safety-bar">
+    <div>
+      ACTUATOR TX GATE: <span id="tx-state" style="color: var(--text-muted); font-weight: bold;">SAFE (READ-ONLY)</span>
+      <button id="arm-btn" onclick="toggleArm()" style="margin-left: 10px;">ARM SERIAL TX</button>
+    </div>
+    <button class="estop-btn" onclick="triggerEstop()">[ESC] HARDWARE E-STOP</button>
+  </div>
+
+  <main>
+    <section class="slab">
+      <div class="slab-header"><span>SERIAL BUS</span><span>9600</span></div>
+      <div id="serial-feed" class="log-feed"></div>
+    </section>
+
+    <section class="slab">
+      <div class="slab-header"><span>EMAIL ACTIVITY</span><span>COMPACT</span></div>
+      <div id="mail-feed" class="log-feed compact-feed"></div>
+      <div class="slab-header"><span>AGENT TOOL TRACE</span><span id="loop-status">LOOP: IDLE</span></div>
+      <div class="loop-controls">
+        <input id="loop-objective" value="Boot and verify core tools are responsive." style="flex: 1;" />
+        <input id="loop-steps" value="20" style="width: 62px;" />
+        <button onclick="startLoop()">RUN</button>
+        <button onclick="stopLoop()">HALT</button>
+      </div>
+      <div id="tool-feed" class="log-feed trace-feed"></div>
+    </section>
+
+    <section class="slab">
+      <div class="slab-header"><span>CAMERA</span><span>720P</span></div>
+      <div class="optics-box">
+        <img id="optics-frame" class="optics-frame" alt="Optics live preview" />
+        <div class="reticle"></div>
+        <span id="optics-standby" class="optics-standby">OPTICAL FEED STANDBY</span>
+      </div>
+      <div class="slab-header"><span>JOURNAL</span><span>JSONL</span></div>
+      <div id="journal-feed" class="log-feed"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span style="color: var(--amber);">SMTP DISPATCH &gt;</span>
+    <input id="mail-to" value="core@kestrel.local" style="width: 170px;" />
+    <input id="mail-subj" placeholder="SUBJECT / DIRECTIVE" style="width: 220px;" />
+    <input id="mail-body" placeholder="MESSAGE PAYLOAD..." style="flex: 1;" />
+    <button onclick="beep(660, 0.05)">SEND MAIL</button>
+  </footer>
+
+<script>
+  const bridge = window.chrome?.webview?.hostObjects?.kestrelBridge;
+  const opticsFrame = document.getElementById('optics-frame');
+  const opticsStandby = document.getElementById('optics-standby');
+  let txArmed = false;
+
+  // Synthesized Web Audio API tactile feedback (100% self-contained)
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  function beep(freq = 520, dur = 0.04) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = freq;
+    gain.gain.value = 0.03;
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + dur);
+  }
+
+  function toggleArm() {
+    txArmed = !txArmed;
+    beep(txArmed ? 880 : 340, 0.06);
+    bridge?.SetTxArmed(txArmed);
+  }
+
+  function triggerEstop() {
+    beep(180, 0.25);
+    bridge?.TriggerEstop();
+  }
+
+  function startLoop() {
+    const objective = document.getElementById('loop-objective').value || 'Orient yourself and carry out your job description.';
+    const maxSteps = parseInt(document.getElementById('loop-steps').value || '40', 10);
+    const result = bridge?.StartAgentLoop(objective, Number.isNaN(maxSteps) ? 40 : maxSteps);
+    if (result) appendRow('tool-feed', `<span class="ts">[${new Date().toISOString().substring(11, 19)}]</span> <span class="tag-call">LOOP</span> ${result}`);
+  }
+
+  function stopLoop() {
+    const result = bridge?.StopAgentLoop('OPERATOR_STOP');
+    if (result) appendRow('tool-feed', `<span class="ts">[${new Date().toISOString().substring(11, 19)}]</span> <span class="tag-alert">LOOP</span> ${result}`);
+  }
+
+  function appendRow(containerId, html) {
+    const el = document.getElementById(containerId);
+    const div = document.createElement('div');
+    div.className = 'entry';
+    div.innerHTML = html;
+    el.prepend(div);
+  }
+
+  document.querySelector('header')?.addEventListener('mousedown', event => {
+    if (event.button !== 0) return;
+    if (event.target.closest('.win-controls')) return;
+    bridge?.StartWindowDrag();
+  });
+
+  window.chrome?.webview?.addEventListener('message', event => {
+    const { type, payload } = event.data;
+    const now = new Date().toISOString().substring(11, 19);
+
+    if (type === 'SERIAL_RX')
+      appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-rx">RX ${payload.port}:</span> ${payload.line}`);
+    if (type === 'SERIAL_TX')
+      appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">TX ${payload.port}:</span> ${payload.line}`);
+    if (type === 'MAIL_TRAFFIC')
+      appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">${payload.dir}</span> ${payload.from} &rarr; ${payload.to} | <b>${payload.subject}</b>`);
+    if (type === 'TOOL_CALL') {
+      appendRow('tool-feed',
+        `<span class="ts">[${now}]</span> <span class="tag-call">CALL</span> <b>${payload.tool}</b><span class="trace-block">IN: ${payload.input}</span>`);
+    }
+    if (type === 'TOOL_RESULT') {
+      appendRow('tool-feed',
+        `<span class="ts">[${now}]</span> <span class="tag-ok">RESULT</span> <b>${payload.tool}</b> <span class="ts">(${payload.durationMs}ms)</span><span class="trace-block">OUT: ${payload.output}</span>`);
+    }
+    if (type === 'TOOL_ERROR') {
+      appendRow('tool-feed',
+        `<span class="ts">[${now}]</span> <span class="tag-err">ERROR</span> <b>${payload.tool}</b> <span class="ts">(${payload.durationMs}ms)</span><span class="trace-block">ERR: ${payload.error}</span>`);
+    }
+    if (type === 'JOURNAL_ENTRY') {
+      const note = payload.note ?? '';
+      const cat = payload.cat ? `[${payload.cat}] ` : '';
+      appendRow('journal-feed', `<span class="ts">[${now}]</span> ${cat}${note}`);
+    }
+    if (type === 'AGENT_COMMENT')
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">COMMENT</span><span class="trace-block">${payload.note}</span>`);
+    if (type === 'AGENT_LOOP_STEP')
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">STEP</span> #${payload.step} <span class="trace-block">OBJ: ${payload.objective}</span>`);
+    if (type === 'AGENT_LOOP_STATE') {
+      document.getElementById('loop-status').textContent = `LOOP: ${payload.mode}`;
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">LOOP ${payload.mode}</span> <span class="trace-block">${JSON.stringify(payload)}</span>`);
+    }
+    if (type === 'AGENT_CONTEXT_BUDGET') {
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONTEXT</span> <b>${payload.tool}</b><span class="trace-block">invocations=${payload.invocations} prompt=${payload.promptChars} in=${payload.inputChars} out=${payload.outputChars} total=${payload.totalChars}</span>`);
+    }
+    if (type === 'AGENT_PLANNER_STATUS') {
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PLANNER</span><span class="trace-block">${JSON.stringify(payload)}</span>`);
+    }
+    if (type === 'AGENT_PLANNER_RAW') {
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">PLANNER RAW</span><span class="trace-block">${payload.text}</span>`);
+    }
+    if (type === 'CONFIG_LOADED') {
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${payload.path} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`);
+    }
+    if (type === 'TX_ARM_STATE') {
+      const lbl = document.getElementById('tx-state');
+      lbl.textContent = payload.armed ? 'ARMED (LIVE ACTUATORS)' : 'SAFE (READ-ONLY)';
+      lbl.style.color = payload.armed ? 'var(--amber)' : 'var(--text-muted)';
+    }
+    if (type === 'CHRONO_STATE') {
+      document.getElementById('chrono-status').textContent =
+        payload.mode === 'STANDBY' ? `STATE: STANDBY // WAKE: ${payload.wakeUtc}` : `STATE: ACTIVE (${payload.wakeReason})`;
+    }
+    if (type === 'ESTOP_TRIGGERED') {
+      appendRow('serial-feed', `<span class="tag-alert">[${now}] HARDWARE E-STOP BROADCAST EXECUTED</span>`);
+    }
+    if (type === 'OPTICS_PREVIEW_FRAME') {
+      opticsFrame.src = `data:${payload.mime};base64,${payload.base64}`;
+      opticsStandby.style.display = 'none';
+    }
+    if (type === 'OPTICS_STATUS' && payload.open === false) {
+      opticsStandby.style.display = 'inline';
+      opticsStandby.textContent = `OPTICAL FEED OFFLINE (DEVICE ${payload.deviceIndex})`;
+    }
+  });
+</script>
+</body>
+</html>

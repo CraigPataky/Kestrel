@@ -1,0 +1,108 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using Kestrel.Agent;
+using Kestrel.Chrono;
+using Kestrel.Hardware;
+using Kestrel.Host;
+using Kestrel.Telemetry;
+using Microsoft.Web.WebView2.Core;
+
+namespace Kestrel;
+
+public partial class MainWindow : Window
+{
+    private readonly KestrelRuntimeHost _runtime;
+    private readonly WebViewTelemetryBus _telemetryBus;
+    private readonly AgentLoopEngine _loop;
+    private readonly SleepController _chrono;
+    private readonly SerialNodeManager _serial;
+    private readonly OpticsService _optics;
+
+    public MainWindow(
+        KestrelRuntimeHost runtime,
+        WebViewTelemetryBus telemetryBus,
+        AgentLoopEngine loop,
+        SleepController chrono,
+        SerialNodeManager serial,
+        OpticsService optics)
+    {
+        _runtime = runtime;
+        _telemetryBus = telemetryBus;
+        _loop = loop;
+        _chrono = chrono;
+        _serial = serial;
+        _optics = optics;
+
+        InitializeComponent();
+
+        Loaded += async (_, _) => await InitializeFaceAsync();
+        Closed += (_, _) =>
+        {
+            _telemetryBus.DetachSink();
+            _runtime.Dispose();
+        };
+    }
+
+    private async Task InitializeFaceAsync()
+    {
+        await TelemetryView.EnsureCoreWebView2Async();
+
+        var webUiDir = Path.Combine(AppContext.BaseDirectory, "WebUI");
+        TelemetryView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+            "kestrel.ui",
+            webUiDir,
+            CoreWebView2HostResourceAccessKind.Allow);
+
+        TelemetryView.CoreWebView2.AddHostObjectToScript("kestrelBridge", new UiHostBridge(this));
+        TelemetryView.CoreWebView2.NavigationCompleted += (_, _) =>
+        {
+            _telemetryBus.AttachSink(json => Dispatcher.InvokeAsync(() =>
+            {
+                if (TelemetryView.CoreWebView2 is null) return;
+                TelemetryView.CoreWebView2.PostWebMessageAsJson(json);
+            }));
+        };
+
+        TelemetryView.CoreWebView2.Navigate("https://kestrel.ui/index.html");
+
+        // Start runtime after navigation setup; any events emitted before NavigationCompleted
+        // are buffered by WebViewTelemetryBus and flushed automatically when the face is ready.
+        _runtime.Start();
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            _serial.TriggerEmergencyStop();
+            e.Handled = true;
+        }
+    }
+
+    [ComVisible(true)]
+    public sealed class UiHostBridge(MainWindow host)
+    {
+        public void TriggerEstop() => host._serial.TriggerEmergencyStop();
+        public void ForceWake() => host._chrono.TriggerEarlyWake("OPERATOR_CONSOLE_OVERRIDE");
+
+        public void StartWindowDrag() => host.Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                host.DragMove();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        });
+
+        public void SetTxArmed(bool armed) => host._serial.SetTxArmed(armed);
+        public string CaptureSnapshot() => host._optics.CaptureSnapshot();
+        public string StartAgentLoop(string objective, int maxSteps = 40) => host._loop.Start(objective, maxSteps);
+        public string StopAgentLoop(string reason = "OPERATOR_STOP") => host._loop.Stop(reason);
+        public void MinimizeWindow() => host.Dispatcher.Invoke(() => host.WindowState = WindowState.Minimized);
+        public void CloseWindow() => host.Dispatcher.Invoke(host.Close);
+    }
+}
