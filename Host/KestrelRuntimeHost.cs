@@ -1,4 +1,5 @@
 using Kestrel.Agent;
+using Kestrel.Comms;
 using Kestrel.Config;
 using Kestrel.Hardware;
 using Kestrel.Telemetry;
@@ -14,6 +15,7 @@ public sealed class KestrelRuntimeHost : IDisposable
     private readonly ITelemetryBus _bus;
     private readonly OpticsService _optics;
     private readonly SerialNodeManager _serial;
+    private readonly KestrelMailTools _mail;
     private readonly AgentLoopEngine _loop;
     private bool _started;
 
@@ -22,12 +24,14 @@ public sealed class KestrelRuntimeHost : IDisposable
         ITelemetryBus bus,
         OpticsService optics,
         SerialNodeManager serial,
+        KestrelMailTools mail,
         AgentLoopEngine loop)
     {
         _config = config;
         _bus = bus;
         _optics = optics;
         _serial = serial;
+        _mail = mail;
         _loop = loop;
     }
 
@@ -40,6 +44,10 @@ public sealed class KestrelRuntimeHost : IDisposable
         {
             path = _config.ConfigPath,
             sandboxRoot = _config.SandboxRootPath,
+            model = _config.Options.Llm.Model,
+            provider = _config.Options.Llm.Provider,
+            mailEnabled = _mail.IsSleepPollingEnabled(),
+            mailPollMinutes = Math.Round(_mail.GetPollInterval().TotalMinutes, 2),
             minSleepMinutes = _config.Options.Chrono.MinSleepMinutes,
             maxSleepMinutes = _config.Options.Chrono.MaxSleepMinutes,
             autoResumeOnBoot = _config.Options.Chrono.AutoResumeOnBoot

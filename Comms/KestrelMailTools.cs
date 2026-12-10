@@ -1,5 +1,7 @@
 using System.IO;
+using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Kestrel.Config;
 using Kestrel.Memory;
 using Kestrel.Telemetry;
@@ -11,17 +13,127 @@ namespace Kestrel.Comms;
 
 public sealed class KestrelMailTools
 {
-    private readonly MailOptions _cfg;
-    private readonly AgentProfileOptions _agent;
+    private const int MaxBodyCharsPerMessage = 6_000;
+    private const int MaxTotalFetchChars = 16_000;
+    private const int NetworkTimeoutMs = 20_000;
+
+    private static readonly Regex HtmlScriptStyleRegex = new(
+        @"<(script|style|noscript|svg)\b[^>]*>[\s\S]*?</\1>|<!--[\s\S]*?-->",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex HtmlBlockBreakRegex = new(
+        @"</?(p|div|li|tr|h[1-6]|section|article|header|footer|blockquote|pre|hr|br)\b[^>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex HtmlTagRegex = new(
+        @"<[^>]+>",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MultiBlankLinesRegex = new(
+        @"\n{3,}",
+        RegexOptions.Compiled);
+
+    private readonly MailCredentialsStore _store;
     private readonly SandboxFileSystem _fs;
     private readonly ITelemetryBus _bus;
+    private readonly object _popGate = new();
 
     public KestrelMailTools(LoadedConfig config, SandboxFileSystem fs, ITelemetryBus bus)
     {
-        _cfg = config.Options.Comms.Mail;
-        _agent = config.Options.Agents.FirstOrDefault() ?? new AgentProfileOptions();
         _fs = fs;
         _bus = bus;
+        _store = new MailCredentialsStore(fs, config);
+    }
+
+    public TimeSpan GetPollInterval()
+    {
+        var settings = _store.Load();
+        return TimeSpan.FromMinutes(Math.Clamp(settings.PollIntervalMinutes, 0.25, 1440.0));
+    }
+
+    public bool IsSleepPollingEnabled()
+    {
+        var settings = _store.Load();
+        return settings.IsConfiguredForPop3(out _);
+    }
+
+    /// <summary>
+    /// Non-destructive POP3 check used strictly while the agent is sleeping.
+    /// Does not pop or delete messages; only reports whether any message is waiting.
+    /// </summary>
+    public MailPeekResult PeekInboxCount()
+    {
+        var settings = _store.Load();
+        if (!settings.IsConfiguredForPop3(out var err))
+            return new MailPeekResult(Checked: false, MessageCount: 0, Detail: err);
+
+        lock (_popGate)
+        {
+            try
+            {
+                using var pop = new Pop3Client { Timeout = NetworkTimeoutMs };
+                pop.Connect(settings.Pop3Host, settings.Pop3Port, settings.GetPop3Security());
+                if (settings.HasUsablePassword())
+                    pop.Authenticate(settings.EffectiveUsername, settings.Password);
+
+                int count = pop.Count;
+                pop.Disconnect(true);
+
+                var pollInterval = TimeSpan.FromMinutes(Math.Clamp(settings.PollIntervalMinutes, 0.25, 1440.0));
+                var nowUtc = DateTimeOffset.UtcNow;
+                _bus.Emit("MAIL_POLL", new
+                {
+                    host = settings.Pop3Host,
+                    waiting = count,
+                    pollIntervalMinutes = Math.Round(pollInterval.TotalMinutes, 2),
+                    nextPollUtc = count > 0 ? (DateTimeOffset?)null : nowUtc + pollInterval,
+                    utc = nowUtc
+                });
+
+                return new MailPeekResult(
+                    Checked: true,
+                    MessageCount: count,
+                    Detail: count > 0 ? $"{count} message(s) waiting" : "empty");
+            }
+            catch (Exception ex)
+            {
+                var pollInterval = TimeSpan.FromMinutes(Math.Clamp(settings.PollIntervalMinutes, 0.25, 1440.0));
+                var nowUtc = DateTimeOffset.UtcNow;
+                _bus.Emit("MAIL_POLL", new
+                {
+                    host = settings.Pop3Host,
+                    error = ex.Message,
+                    pollIntervalMinutes = Math.Round(pollInterval.TotalMinutes, 2),
+                    nextPollUtc = nowUtc + pollInterval,
+                    utc = nowUtc
+                });
+
+                return new MailPeekResult(Checked: false, MessageCount: 0, Detail: ex.Message);
+            }
+        }
+    }
+
+    public object GetEnvironmentSummary()
+    {
+        var settings = _store.Load();
+        var popConfigured = settings.IsConfiguredForPop3(out _);
+        var smtpConfigured = settings.IsConfiguredForSmtp(out _);
+
+        return new
+        {
+            enabled = settings.Enabled,
+            email = settings.Enabled ? settings.Email : null,
+            pop3Configured = popConfigured,
+            smtpConfigured = smtpConfigured,
+            pollIntervalMinutes = settings.PollIntervalMinutes,
+            deleteFromServerOnFetch = settings.DeleteFromServerOnFetch,
+            trustedSourcePolicy = settings.HasAnyTrustedSource
+                ? "ANY_ADDRESS"
+                : $"{settings.TrustedSourceAddresses.Count} allowed sender(s)",
+            allowedDestinationPolicy = settings.HasAnyAllowedDestination
+                ? "ANY_ADDRESS"
+                : $"{settings.AllowedDestinationAddresses.Count} allowed recipient(s)"
+        };
     }
 
     public string SendEmail(
@@ -32,114 +144,313 @@ public sealed class KestrelMailTools
         string? inReplyTo = null,
         bool urgent = false)
     {
-        const string tool = "KestrelMailTools.SendEmail";
-        var sw = ToolTrace.Call(_bus, tool, new { to, subject, urgent, attachmentPath, inReplyTo });
+        var settings = _store.Load();
+        if (!settings.IsConfiguredForSmtp(out var configError))
+            return configError;
+
+        if (string.IsNullOrWhiteSpace(to))
+            return "ERR_MAIL_NO_RECIPIENT: Provide one or more destination email addresses.";
+
+        if (!InternetAddressList.TryParse(to.Trim(), out var parsedList) || parsedList.Mailboxes.Count() == 0)
+            return $"ERR_MAIL_INVALID_RECIPIENT: Could not parse recipient address '{to}'.";
+
+        var recipients = parsedList.Mailboxes.ToList();
+        if (!settings.IsAllowedDestination(recipients, out var blockedRecipient))
+            return $"ERR_DESTINATION_NOT_ALLOWED: Recipient '{blockedRecipient}' is not listed in allowed_destination_addresses.";
+
         try
         {
             var msg = new MimeMessage();
-            msg.From.Add(new MailboxAddress(_agent.Callsign, _agent.Email));
-            msg.To.Add(MailboxAddress.Parse(to.Trim()));
-            msg.Subject = subject;
+            msg.From.Add(new MailboxAddress(settings.Callsign, settings.Email.Trim()));
+            msg.To.AddRange(recipients);
+            msg.Subject = subject ?? string.Empty;
 
-            if (!string.IsNullOrWhiteSpace(inReplyTo)) msg.InReplyTo = inReplyTo;
+            if (!string.IsNullOrWhiteSpace(inReplyTo))
+                msg.InReplyTo = inReplyTo.Trim();
+
             if (urgent)
             {
                 msg.Priority = MessagePriority.Urgent;
                 msg.Headers.Add("X-Kestrel-Urgent", "true");
             }
 
-            var builder = new BodyBuilder { TextBody = body };
+            var builder = new BodyBuilder { TextBody = body ?? string.Empty };
+            string? cleanAttachment = null;
+
             if (!string.IsNullOrWhiteSpace(attachmentPath))
             {
-                var fullPath = _fs.ResolveSafePath(attachmentPath);
+                cleanAttachment = attachmentPath.Trim();
+                if (!_fs.IsAllowed(cleanAttachment))
+                    return $"ERR_PATH_NOT_ALLOWED: {attachmentPath}";
+
+                if (_fs.IsRestrictedSecretPath(cleanAttachment))
+                    return $"ERR_RESTRICTED_SECRET_FILE: {attachmentPath} cannot be attached.";
+
+                var fullPath = _fs.ResolveSafePath(cleanAttachment);
                 if (!File.Exists(fullPath))
-                {
-                    var missing = $"ERR_ATTACHMENT_MISSING: {attachmentPath}";
-                    ToolTrace.Result(_bus, tool, sw, missing);
-                    return missing;
-                }
-                if (new FileInfo(fullPath).Length > _cfg.MaxAttachmentMb * 1024L * 1024L)
-                {
-                    var oversized = $"ERR_ATTACHMENT_EXCEEDS_{_cfg.MaxAttachmentMb}MB";
-                    ToolTrace.Result(_bus, tool, sw, oversized);
-                    return oversized;
-                }
+                    return $"ERR_ATTACHMENT_MISSING: {attachmentPath}";
+
+                var maxBytes = settings.MaxAttachmentMb * 1024L * 1024L;
+                if (new FileInfo(fullPath).Length > maxBytes)
+                    return $"ERR_ATTACHMENT_EXCEEDS_{settings.MaxAttachmentMb}MB";
+
                 builder.Attachments.Add(fullPath);
             }
 
             msg.Body = builder.ToMessageBody();
 
-            using var smtp = new SmtpClient();
-            smtp.Connect(_cfg.SmtpHost, _cfg.SmtpPort, _cfg.SmtpUseSsl);
-            var pass = Environment.GetEnvironmentVariable(_agent.PasswordEnv);
-            if (!string.IsNullOrEmpty(pass)) smtp.Authenticate(_agent.Email, pass);
+            using var smtp = new SmtpClient { Timeout = NetworkTimeoutMs };
+            smtp.Connect(settings.SmtpHost, settings.SmtpPort, settings.GetSmtpSecurity());
+            if (settings.HasUsablePassword())
+                smtp.Authenticate(settings.EffectiveUsername, settings.Password);
+
             smtp.Send(msg);
             smtp.Disconnect(true);
 
-            _bus.Emit("MAIL_TRAFFIC", new { dir = "TX", from = _agent.Email, to, subject, urgent, attachment = attachmentPath });
-            var result = $"SMTP_DISPATCHED [{msg.MessageId}] -> {to}";
-            ToolTrace.Result(_bus, tool, sw, result);
-            return result;
+            var toSummary = string.Join(", ", recipients.Select(r => r.Address));
+            _bus.Emit("MAIL_TRAFFIC", new
+            {
+                dir = "TX",
+                from = settings.Email,
+                to = toSummary,
+                subject = Clip(msg.Subject, 140),
+                urgent,
+                attachment = cleanAttachment
+            });
+
+            return $"SMTP_DISPATCHED [{msg.MessageId}] -> {toSummary}";
         }
         catch (Exception ex)
         {
-            ToolTrace.Error(_bus, tool, sw, ex);
-            throw;
+            return $"ERR_SMTP_FAILED: {ex.Message}";
         }
     }
 
     public string FetchInbox(int maxMessages = 10)
     {
-        const string tool = "KestrelMailTools.FetchInbox";
-        var sw = ToolTrace.Call(_bus, tool, new { maxMessages });
-        try
+        var settings = _store.Load();
+        if (!settings.IsConfiguredForPop3(out var configError))
+            return configError;
+
+        var limit = Math.Clamp(maxMessages, 1, 50);
+
+        lock (_popGate)
         {
-            var results = new List<object>();
-            using var pop = new Pop3Client();
-            pop.Connect(_cfg.Pop3Host, _cfg.Pop3Port, _cfg.Pop3UseSsl);
-            var pass = Environment.GetEnvironmentVariable(_agent.PasswordEnv);
-            if (!string.IsNullOrEmpty(pass)) pop.Authenticate(_agent.Email, pass);
-
-            int count = Math.Min(pop.Count, maxMessages);
-            for (int i = 0; i < count; i++)
+            try
             {
-                var msg = pop.GetMessage(i);
-                string? savedRel = null;
+                var results = new List<object>();
+                int blockedUntrustedCount = 0;
+                int processedCount = 0;
+                int totalOnServer;
+                int remainingChars = MaxTotalFetchChars;
+                bool truncatedOutput = false;
 
-                var part = msg.Attachments.OfType<MimePart>().FirstOrDefault();
-                if (part != null)
+                using var pop = new Pop3Client { Timeout = NetworkTimeoutMs };
+                pop.Connect(settings.Pop3Host, settings.Pop3Port, settings.GetPop3Security());
+                if (settings.HasUsablePassword())
+                    pop.Authenticate(settings.EffectiveUsername, settings.Password);
+
+                totalOnServer = pop.Count;
+                int toInspect = Math.Min(totalOnServer, limit);
+
+                for (int i = 0; i < toInspect; i++)
                 {
-                    var safeName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Path.GetFileName(part.FileName ?? "payload.bin")}";
-                    savedRel = $"inbox_attachments/{safeName}";
-                    using var stream = File.Create(_fs.ResolveSafePath(savedRel));
-                    part.Content.DecodeTo(stream);
+                    var msg = pop.GetMessage(i);
+                    processedCount++;
+
+                    if (!settings.IsTrustedSource(msg))
+                    {
+                        blockedUntrustedCount++;
+                        pop.DeleteMessage(i);
+                        _bus.Emit("MAIL_TRAFFIC", new
+                        {
+                            dir = "RX_BLOCKED",
+                            from = msg.From.ToString(),
+                            to = settings.Email,
+                            subject = Clip(msg.Subject, 140) ?? "(no subject)",
+                            reason = "UNTRUSTED_SOURCE"
+                        });
+                        continue;
+                    }
+
+                    var savedAttachments = SaveAttachments(msg, settings.MaxAttachmentMb);
+                    var rawBody = ExtractReadableBody(msg);
+                    var clippedBody = ClipBodyForContext(rawBody, Math.Min(MaxBodyCharsPerMessage, Math.Max(400, remainingChars)), out var wasClipped);
+                    if (wasClipped)
+                        truncatedOutput = true;
+
+                    remainingChars = Math.Max(0, remainingChars - clippedBody.Length);
+
+                    var fromStr = msg.From.ToString();
+                    var subjectStr = msg.Subject ?? string.Empty;
+                    var urgent = msg.Headers["X-Kestrel-Urgent"] == "true" || msg.Priority == MessagePriority.Urgent;
+
+                    results.Add(new
+                    {
+                        messageId = msg.MessageId,
+                        inReplyTo = msg.InReplyTo,
+                        date = msg.Date.ToString("O"),
+                        from = fromStr,
+                        replyTo = msg.ReplyTo.ToString(),
+                        to = msg.To.ToString(),
+                        subject = subjectStr,
+                        urgent,
+                        body = clippedBody,
+                        attachments = savedAttachments
+                    });
+
+                    _bus.Emit("MAIL_TRAFFIC", new
+                    {
+                        dir = "RX",
+                        from = fromStr,
+                        to = settings.Email,
+                        subject = Clip(subjectStr, 140) ?? "(no subject)",
+                        urgent,
+                        attachments = savedAttachments
+                    });
+
+                    if (settings.DeleteFromServerOnFetch)
+                        pop.DeleteMessage(i);
                 }
 
-                var item = new
+                pop.Disconnect(true);
+
+                int deletedCount = settings.DeleteFromServerOnFetch
+                    ? processedCount
+                    : blockedUntrustedCount;
+
+                int remainingOnServer = Math.Max(0, totalOnServer - deletedCount);
+
+                return JsonSerializer.Serialize(new
                 {
-                    messageId = msg.MessageId,
-                    inReplyTo = msg.InReplyTo,
-                    from = msg.From.ToString(),
-                    subject = msg.Subject,
-                    urgent = msg.Headers["X-Kestrel-Urgent"] == "true" || msg.Priority == MessagePriority.Urgent,
-                    body = msg.TextBody ?? string.Empty,
-                    attachment = savedRel
-                };
-                results.Add(item);
-                _bus.Emit("MAIL_TRAFFIC", new { dir = "RX", from = item.from, to = _agent.Email, subject = item.subject, urgent = item.urgent, attachment = savedRel });
-
-                if (_cfg.DeleteFromServerOnFetch) pop.DeleteMessage(i);
+                    fetchedCount = results.Count,
+                    blockedUntrustedCount,
+                    totalOnServerBeforeFetch = totalOnServer,
+                    remainingOnServer,
+                    truncatedOutput,
+                    messages = results
+                }, new JsonSerializerOptions { WriteIndented = true });
             }
-
-            pop.Disconnect(true);
-            var result = JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true });
-            ToolTrace.Result(_bus, tool, sw, new { messages = results.Count, length = result.Length });
-            return result;
+            catch (Exception ex)
+            {
+                return $"ERR_POP3_FAILED: {ex.Message}";
+            }
         }
-        catch (Exception ex)
+    }
+
+    private List<string> SaveAttachments(MimeMessage msg, int maxAttachmentMb)
+    {
+        var saved = new List<string>();
+        var maxBytes = maxAttachmentMb * 1024L * 1024L;
+        var invalidChars = System.IO.Path.GetInvalidFileNameChars();
+
+        foreach (var part in msg.Attachments.OfType<MimePart>())
         {
-            ToolTrace.Error(_bus, tool, sw, ex);
-            throw;
+            var rawName = System.IO.Path.GetFileName(part.FileName ?? "attachment.bin");
+            if (string.IsNullOrWhiteSpace(rawName))
+                rawName = "attachment.bin";
+
+            var sanitizedChars = rawName
+                .Select(c => invalidChars.Contains(c) || c == ':' ? '_' : c)
+                .ToArray();
+            var sanitized = new string(sanitizedChars).Trim().TrimEnd('.');
+            if (string.IsNullOrWhiteSpace(sanitized))
+                sanitized = "attachment.bin";
+
+            var uniqueName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{sanitized}";
+            var relPath = $"inbox_attachments/{uniqueName}";
+
+            if (!_fs.IsAllowed(relPath))
+                continue;
+
+            var fullPath = _fs.ResolveSafePath(relPath);
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(fullPath)!);
+            var tempPath = fullPath + ".kestrel_tmp";
+
+            try
+            {
+                using (var fs = File.Create(tempPath))
+                {
+                    part.Content.DecodeTo(fs);
+                }
+
+                var len = new FileInfo(tempPath).Length;
+                if (len > maxBytes)
+                {
+                    TryDeleteQuietly(tempPath);
+                    saved.Add($"[SKIPPED_OVERSIZED:{sanitized} ({len} bytes)]");
+                    continue;
+                }
+
+                File.Move(tempPath, fullPath, overwrite: true);
+                saved.Add(relPath);
+            }
+            catch
+            {
+                TryDeleteQuietly(tempPath);
+            }
+        }
+
+        return saved;
+    }
+
+    private static string ExtractReadableBody(MimeMessage msg)
+    {
+        if (!string.IsNullOrWhiteSpace(msg.TextBody))
+            return msg.TextBody.Replace("\r\n", "\n").Trim();
+
+        if (!string.IsNullOrWhiteSpace(msg.HtmlBody))
+            return ConvertHtmlToReadableText(msg.HtmlBody);
+
+        return string.Empty;
+    }
+
+    private static string ConvertHtmlToReadableText(string html)
+    {
+        var cleaned = HtmlScriptStyleRegex.Replace(html, " ");
+        cleaned = HtmlBlockBreakRegex.Replace(cleaned, "\n");
+        cleaned = HtmlTagRegex.Replace(cleaned, " ");
+        cleaned = WebUtility.HtmlDecode(cleaned);
+
+        var lines = cleaned
+            .Replace("\r\n", "\n")
+            .Split('\n')
+            .Select(line => Regex.Replace(line, @"[ \t]+", " ").Trim());
+
+        var joined = string.Join("\n", lines);
+        return MultiBlankLinesRegex.Replace(joined, "\n\n").Trim();
+    }
+
+    private static string ClipBodyForContext(string body, int maxChars, out bool clipped)
+    {
+        if (body.Length <= maxChars)
+        {
+            clipped = false;
+            return body;
+        }
+
+        clipped = true;
+        return body[..maxChars] + $"\n...[TRUNCATED email body at {maxChars} chars]";
+    }
+
+    private static string? Clip(string? text, int maxLen)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+        return text.Length <= maxLen ? text : text[..maxLen] + "...";
+    }
+
+    private static void TryDeleteQuietly(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
         }
     }
 }
+
+public sealed record MailPeekResult(bool Checked, int MessageCount, string Detail);

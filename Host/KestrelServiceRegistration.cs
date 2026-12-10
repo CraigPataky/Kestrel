@@ -1,5 +1,6 @@
 using Kestrel.Agent;
 using Kestrel.Chrono;
+using Kestrel.Comms;
 using Kestrel.Config;
 using Kestrel.Hardware;
 using Kestrel.Memory;
@@ -30,6 +31,7 @@ public static class KestrelServiceRegistration
         services.AddSingleton<SandboxFileSystem>();
         services.AddSingleton<AgentMemoryModule>();
         services.AddSingleton<AgentIdentityModule>();
+        services.AddSingleton<KestrelMailTools>();
         services.AddSingleton<OpticsService>();
         services.AddSingleton<SleepController>();
         services.AddSingleton<SerialNodeManager>();

@@ -1,13 +1,14 @@
-
-using Kestrel.Config;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
+using Kestrel.Config;
 
 namespace Kestrel.Memory;
 
 public sealed class SandboxFileSystem
 {
+    public const string MailCredentialsRelativePath = "system/mail_credentials.toml";
+
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico",
@@ -121,7 +122,11 @@ public sealed class SandboxFileSystem
     {
         lock (_fsGate)
         {
-            return File.ReadAllText(ResolveSafePath(relativePath));
+            var target = ResolveSafePath(relativePath);
+            if (IsRestrictedSecretFullPath(target))
+                return $"ERR_RESTRICTED_SECRET_FILE: {relativePath} contains credentials and cannot be read by agent tools.";
+
+            return File.ReadAllText(target);
         }
     }
 
@@ -230,6 +235,9 @@ public sealed class SandboxFileSystem
             IEnumerable<string> candidateFiles;
             if (File.Exists(target))
             {
+                if (IsRestrictedSecretFullPath(target))
+                    return $"ERR_RESTRICTED_SECRET_FILE: {relativePath} contains credentials and cannot be searched by agent tools.";
+
                 candidateFiles = [target];
             }
             else if (Directory.Exists(target))
@@ -245,7 +253,7 @@ public sealed class SandboxFileSystem
 
             foreach (var file in candidateFiles)
             {
-                if (!IsSearchableTextFile(file))
+                if (IsRestrictedSecretFullPath(file) || !IsSearchableTextFile(file))
                     continue;
 
                 var relFile = Path.GetRelativePath(RootPath, file).Replace('\\', '/');
@@ -319,11 +327,25 @@ public sealed class SandboxFileSystem
         return IsProtectedSystemPath(ResolveSafePath(relativePath!));
     }
 
+    public bool IsRestrictedSecretPath(string? relativePath)
+    {
+        if (!IsAllowed(relativePath))
+            return false;
+
+        return IsRestrictedSecretFullPath(ResolveSafePath(relativePath!));
+    }
+
     private bool IsProtectedSystemPath(string fullPath)
     {
         var normalizedRel = Path.GetRelativePath(RootPath, fullPath).Replace('\\', '/');
         return normalizedRel.StartsWith("system/", StringComparison.OrdinalIgnoreCase) ||
                normalizedRel.Equals("system", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsRestrictedSecretFullPath(string fullPath)
+    {
+        var normalizedRel = Path.GetRelativePath(RootPath, fullPath).Replace('\\', '/');
+        return normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int CountOccurrences(string text, string pattern)
@@ -371,6 +393,9 @@ public sealed class SandboxFileSystem
             if (File.Exists(targetZip) && !overwrite)
                 return $"ERR_FILE_EXISTS: {zipRelativePath} already exists. Set overwrite=true to replace it.";
 
+            if (!string.IsNullOrEmpty(sourcePath) && IsRestrictedSecretPath(sourcePath))
+                return $"ERR_RESTRICTED_SECRET_FILE: {sourcePath} contains credentials and cannot be archived.";
+
             var sourceFull = string.IsNullOrEmpty(sourcePath)
                 ? RootPath
                 : ResolveSafePath(sourcePath);
@@ -379,6 +404,9 @@ public sealed class SandboxFileSystem
 
             if (File.Exists(sourceFull))
             {
+                if (IsRestrictedSecretFullPath(sourceFull))
+                    return $"ERR_RESTRICTED_SECRET_FILE: {sourcePath} contains credentials and cannot be archived.";
+
                 items.Add((sourceFull, Path.GetFileName(sourceFull)));
             }
             else if (Directory.Exists(sourceFull))
@@ -387,6 +415,9 @@ public sealed class SandboxFileSystem
                              .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
                     if (string.Equals(file, targetZip, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (IsRestrictedSecretFullPath(file))
                         continue;
 
                     if (file.EndsWith(".kestrel_tmp", StringComparison.OrdinalIgnoreCase))

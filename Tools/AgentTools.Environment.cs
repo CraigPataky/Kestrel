@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Ports;
@@ -10,7 +10,7 @@ namespace Kestrel.Tools;
 
 public sealed partial class AgentTools
 {
-    [Description("Inspect current local/UTC time, timezone, OS and machine details, RAM, sandbox disk space, available serial COM ports, network status, and hardware/REST capability gates.")]
+    [Description("Inspect current local/UTC time, timezone, OS and machine details, RAM, sandbox disk space, available serial COM ports, network status, and hardware/REST/mail capability gates.")]
     public string GetEnvironmentInfo()
     {
         var nowLocal = DateTimeOffset.Now;
@@ -84,7 +84,8 @@ public sealed partial class AgentTools
                     enabled = _config.Options.Hardware.Rest.Enabled,
                     allowMutations = _config.Options.Hardware.Rest.AllowMutations,
                     timeoutSeconds = _config.Options.Hardware.Rest.TimeoutSeconds
-                }
+                },
+                mail = _mail.GetEnvironmentSummary()
             }
         };
 

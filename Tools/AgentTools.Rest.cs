@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -6,7 +6,6 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using static Org.BouncyCastle.Math.EC.ECCurve;
 
 namespace Kestrel.Tools;
 
@@ -167,6 +166,9 @@ public sealed partial class AgentTools
             {
                 if (!_fs.IsAllowed(bodyFilePath))
                     return $"ERR_PATH_NOT_ALLOWED: {bodyFilePath}";
+
+                if (_fs.IsRestrictedSecretPath(bodyFilePath))
+                    return $"ERR_RESTRICTED_SECRET_FILE: {bodyFilePath} contains credentials and cannot be uploaded.";
 
                 var fullBodyPath = _fs.ResolveSafePath(bodyFilePath);
                 if (!File.Exists(fullBodyPath))

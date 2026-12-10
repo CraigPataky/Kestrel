@@ -23,7 +23,7 @@
     font-size: 12px;
     height: 100vh;
     display: grid;
-    grid-template-rows: 42px 36px 1fr 48px;
+    grid-template-rows: 42px 36px 1fr 30px;
     border: 1px solid var(--border-hairline);
     user-select: none;
   }
@@ -161,15 +161,34 @@
     pointer-events: none;
     z-index: 2;
   }
-  /* Bottom Mail Dispatch Bar */
+  /* Bottom Read-Only Telemetry Strip */
   footer {
-    background: var(--bg-slab);
+    background: var(--bg-recess);
     border-top: 2px solid var(--border-hairline);
     display: flex;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 16px;
     padding: 0 12px;
+    font-size: 11px;
+    overflow: hidden;
   }
+  .foot-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .foot-item.grow { flex: 1; }
+  .foot-label { color: var(--amber); font-weight: bold; letter-spacing: 1px; }
+  .foot-val {
+    color: var(--text-main);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .foot-val.muted { color: var(--text-muted); }
   input {
     background: var(--bg-recess);
     border: 1px solid var(--border-hairline);
@@ -211,8 +230,8 @@
       <div id="mail-feed" class="log-feed compact-feed"></div>
       <div class="slab-header"><span>AGENT TOOL TRACE</span><span id="loop-status">LOOP: IDLE</span></div>
       <div class="loop-controls">
-        <input id="loop-objective" value="Boot and verify core tools are responsive." style="flex: 1;" />
-        <input id="loop-steps" value="20" style="width: 62px;" />
+        <input id="loop-objective" value="Orient yourself and carry out your job description." style="flex: 1;" />
+        <input id="loop-steps" value="40" style="width: 62px;" />
         <button onclick="startLoop()">RUN</button>
         <button onclick="stopLoop()">HALT</button>
       </div>
@@ -232,11 +251,22 @@
   </main>
 
   <footer>
-    <span style="color: var(--amber);">SMTP DISPATCH &gt;</span>
-    <input id="mail-to" value="core@kestrel.local" style="width: 170px;" />
-    <input id="mail-subj" placeholder="SUBJECT / DIRECTIVE" style="width: 220px;" />
-    <input id="mail-body" placeholder="MESSAGE PAYLOAD..." style="flex: 1;" />
-    <button onclick="beep(660, 0.05)">SEND MAIL</button>
+    <div class="foot-item">
+      <span class="foot-label">MODEL:</span>
+      <span id="foot-model" class="foot-val">--</span>
+    </div>
+    <div class="foot-item grow" title="">
+      <span class="foot-label">SANDBOX:</span>
+      <span id="foot-sandbox" class="foot-val muted">--</span>
+    </div>
+    <div class="foot-item">
+      <span class="foot-label">MAIL POLL:</span>
+      <span id="foot-mail-poll" class="foot-val muted">--</span>
+    </div>
+    <div class="foot-item">
+      <span class="foot-label">LOCAL:</span>
+      <span id="foot-clock" class="foot-val">--:--:--</span>
+    </div>
   </footer>
 
 <script>
@@ -282,6 +312,14 @@
     if (result) appendRow('tool-feed', `<span class="ts">[${new Date().toISOString().substring(11, 19)}]</span> <span class="tag-alert">LOOP</span> ${result}`);
   }
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   function appendRow(containerId, html) {
     const el = document.getElementById(containerId);
     const div = document.createElement('div');
@@ -296,6 +334,68 @@
     bridge?.StartWindowDrag();
   });
 
+  const footModelEl = document.getElementById('foot-model');
+  const footSandboxEl = document.getElementById('foot-sandbox');
+  const footMailPollEl = document.getElementById('foot-mail-poll');
+  const footClockEl = document.getElementById('foot-clock');
+
+  const mailTelemetry = {
+    enabled: false,
+    pollMinutes: 5,
+    sleeping: false,
+    lastPollMs: null,
+    nextPollMs: null,
+    lastError: null
+  };
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function formatLocalTime(ms) {
+    const d = new Date(ms);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  }
+
+  function formatLocalDateTime(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  }
+
+  function formatCountdown(deltaMs) {
+    const totalSec = Math.max(0, Math.ceil(deltaMs / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}m ${pad2(s)}s`;
+  }
+
+  function refreshFooterTelemetry() {
+    const nowMs = Date.now();
+    if (footClockEl) footClockEl.textContent = formatLocalDateTime(nowMs);
+    if (!footMailPollEl) return;
+
+    const lastStr = mailTelemetry.lastPollMs ? formatLocalTime(mailTelemetry.lastPollMs) : 'NONE';
+    if (!mailTelemetry.enabled) {
+      footMailPollEl.textContent = `DISABLED (LAST ${lastStr})`;
+      footMailPollEl.className = 'foot-val muted';
+      return;
+    }
+
+    if (mailTelemetry.sleeping && mailTelemetry.nextPollMs) {
+      const nextTime = formatLocalTime(mailTelemetry.nextPollMs);
+      const rem = formatCountdown(mailTelemetry.nextPollMs - nowMs);
+      footMailPollEl.textContent = `LAST ${lastStr} | NEXT ${nextTime} (${rem})`;
+      footMailPollEl.className = mailTelemetry.lastError ? 'foot-val tag-err' : 'foot-val';
+      return;
+    }
+
+    footMailPollEl.textContent = `LAST ${lastStr} | NEXT ON SLEEP (${mailTelemetry.pollMinutes}m)`;
+    footMailPollEl.className = 'foot-val muted';
+  }
+
+  refreshFooterTelemetry();
+  setInterval(refreshFooterTelemetry, 1000);
+
   window.chrome?.webview?.addEventListener('message', event => {
     const { type, payload } = event.data;
     const now = new Date().toISOString().substring(11, 19);
@@ -304,8 +404,22 @@
       appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-rx">RX ${payload.port}:</span> ${payload.line}`);
     if (type === 'SERIAL_TX')
       appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">TX ${payload.port}:</span> ${payload.line}`);
-    if (type === 'MAIL_TRAFFIC')
-      appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">${payload.dir}</span> ${payload.from} &rarr; ${payload.to} | <b>${payload.subject}</b>`);
+    if (type === 'MAIL_TRAFFIC') {
+      const tagClass = payload.dir === 'RX_BLOCKED' ? 'tag-err' : (payload.dir === 'RX' ? 'tag-rx' : 'tag-tx');
+      appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="${tagClass}">${escapeHtml(payload.dir)}</span> ${escapeHtml(payload.from)} &rarr; ${escapeHtml(payload.to)} | <b>${escapeHtml(payload.subject)}</b>`);
+    }
+    if (type === 'MAIL_POLL') {
+      mailTelemetry.lastPollMs = payload.utc ? Date.parse(payload.utc) : Date.now();
+      mailTelemetry.nextPollMs = payload.nextPollUtc ? Date.parse(payload.nextPollUtc) : null;
+      mailTelemetry.lastError = payload.error || null;
+      if (typeof payload.pollIntervalMinutes === 'number') mailTelemetry.pollMinutes = payload.pollIntervalMinutes;
+      refreshFooterTelemetry();
+
+      if (payload.error)
+        appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="tag-err">POLL ERR</span> ${escapeHtml(payload.host)}: ${escapeHtml(payload.error)}`);
+      if (payload.waiting > 0)
+        appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">MAIL WAITING</span> ${payload.waiting} message(s) on ${escapeHtml(payload.host)} &rarr; waking agent`);
+    }
     if (type === 'TOOL_CALL') {
       appendRow('tool-feed',
         `<span class="ts">[${now}]</span> <span class="tag-call">CALL</span> <b>${payload.tool}</b><span class="trace-block">IN: ${payload.input}</span>`);
@@ -341,6 +455,14 @@
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">PLANNER RAW</span><span class="trace-block">${payload.text}</span>`);
     }
     if (type === 'CONFIG_LOADED') {
+      if (footModelEl) footModelEl.textContent = payload.model || '--';
+      if (footSandboxEl) {
+        footSandboxEl.textContent = payload.sandboxRoot || '--';
+        footSandboxEl.parentElement.title = payload.sandboxRoot || '';
+      }
+      mailTelemetry.enabled = Boolean(payload.mailEnabled);
+      if (typeof payload.mailPollMinutes === 'number') mailTelemetry.pollMinutes = payload.mailPollMinutes;
+      refreshFooterTelemetry();
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${payload.path} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`);
     }
     if (type === 'TX_ARM_STATE') {
@@ -351,6 +473,10 @@
     if (type === 'CHRONO_STATE') {
       document.getElementById('chrono-status').textContent =
         payload.mode === 'STANDBY' ? `STATE: STANDBY // WAKE: ${payload.wakeUtc}` : `STATE: ACTIVE (${payload.wakeReason})`;
+      mailTelemetry.sleeping = payload.mode === 'STANDBY';
+      if (typeof payload.mailPollEnabled === 'boolean') mailTelemetry.enabled = payload.mailPollEnabled;
+      mailTelemetry.nextPollMs = payload.nextMailPollUtc ? Date.parse(payload.nextMailPollUtc) : null;
+      refreshFooterTelemetry();
     }
     if (type === 'ESTOP_TRIGGERED') {
       appendRow('serial-feed', `<span class="tag-alert">[${now}] HARDWARE E-STOP BROADCAST EXECUTED</span>`);

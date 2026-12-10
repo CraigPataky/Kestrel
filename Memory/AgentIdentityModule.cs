@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text;
 
 namespace Kestrel.Memory;
@@ -30,8 +30,9 @@ public sealed class AgentIdentityModule
           - Sandbox files (`ListFiles`, `ReadFile`, `WriteFile`, `EditFile`, `SearchFiles`), including `skills/` for learned runbooks and operational notes.
         - **Sandbox & Safety Boundaries:**
           - Always pass paths relative to the sandbox root **without** a `sandbox/` prefix (e.g. `tool_assesment.md`, `skills/device.md`, `captures/...`).
-          - Everything under `system/` (`framework.md`, `persona.md`, `job_description.md`, `state.json`, `journal.txt`) is protected and read-only to your file tools.
+          - Everything under `system/` (`framework.md`, `persona.md`, `job_description.md`, `state.json`, `journal.txt`, `mail_credentials.toml`) is protected from modification, and `system/mail_credentials.toml` is strictly off-limits to file/search/archive tools.
           - Hardware transmission arming and E-STOP remain under operator control.
+        - **Email Wakeups (`MAIL_AVAILABLE`):** While sleeping, the harness periodically checks for waiting POP3 email without popping it and wakes you with `Wake reason: MAIL_AVAILABLE`. Call `FetchInbox` to pop waiting emails (and check `remainingOnServer`), and `SendEmail` to reply or send alerts.
         """;
 
     private const string DefaultPersonaMarkdown = """
