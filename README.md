@@ -44,7 +44,7 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
   *Shinn et al., ["Reflexion: Language Agents with Verbal Reinforcement Learning"](https://arxiv.org/abs/2303.11366) (NeurIPS 2023); Park et al., ["Generative Agents: Interactive Simulacra of Human Behavior"](https://arxiv.org/abs/2304.03442) (UIST 2023).*
 - **Updatable Procedural Memory & Self-Authored Skill Libraries (`skills/` + PDF Manual Ingestion):** Treating procedural "how-to" knowledge as an updatable, agent-maintained artifact—distilling trajectories and technical manuals into step-by-step skill files while pruning stale procedures—drives sustained reliability gains and even transfers effectively across model tiers.
   *Wang et al., ["Voyager: An Open-Ended Embodied Agent with Large Language Models"](https://arxiv.org/abs/2305.16291) (2023); Fang et al., ["Memp: Exploring Agent Procedural Memory"](https://arxiv.org/abs/2508.06433) (2025).*
-
+- **The Agent Internet / Protocol Architecture Papers:** Recent multi-agent interoperability papers explicitly use SMTP/IMAP as the reference model for how independent agents should communicate asynchronously across organizational boundaries without a central broker.
 ---
 
 ## Current Capabilities
