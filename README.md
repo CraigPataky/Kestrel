@@ -56,8 +56,9 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 - **Optics & Visual Inspection (`OpticsService` / `AgentTools.Optics`):** OpenCV camera stream preview, `CaptureSnapshot`, and synchronous multimodal `InspectImage`.
 - **PDF Manual & Schematic Inspection (`AgentTools.Pdf`):** `GetPdfInfo` (metadata & bookmarks/TOC), `SearchPdf`, `ReadPdfPages` (reading-order extraction via PdfPig), and `InspectPdfPage` (in-memory page rendering via PDFtoImage sent to the vision model to read schematics, pinouts, charts, and scanned pages).
 - **Controlled Cloud / REST I/O (`AgentTools.Rest`):** `HttpGet`, `HttpPost`, and `HttpPut` with inline-or-sandbox-file payloads, `User-Agent` header, HTML boilerplate stripping, binary guards, and `[hardware.rest]` safety gating (`enabled`, `allow_mutations`, `timeout_seconds`).
-- **POP3/SMTP Email & Sleep Wakeups (`KestrelMailTools` / `AgentTools.Mail` / `SleepController`):** Non-destructive POP3 mailbox polling during sleep (default 5 minutes, interrupting sleep with `MAIL_AVAILABLE` without popping), agent-controlled `FetchInbox` and `SendEmail`, per-sandbox credentials/policies in `system/mail_credentials.toml`, `trusted_source_addresses` filtering (untrusted spam deleted on fetch), and `allowed_destination_addresses` outbound gating.
+- **POP3/SMTP Email & Sleep Wakeups (`KestrelMailTools` / `AgentTools.Mail` / `SleepController`):** Non-destructive POP3 mailbox polling during sleep (default 5 minutes, interrupting sleep with `MAIL_AVAILABLE` without popping), agent-controlled `FetchInbox` and `SendEmail`, per-sandbox credentials/policies in `system/mail_credentials.toml`, `trusted_source_addresses` filtering (untrusted spam deleted on fetch), and `allowed_destination_addresses` outbound gating.  Allows operator or other agents to send new objectives or early-wake interrupts via email to the agent's sandbox inbox.
 - **Agent-Controlled Chrono (`SleepController`):** Synchronous timed sleep via `EnterSleep(durationMinutes, wakeObjective)` plus incoming-mail and operator early-wake overrides.
+- **PDF-to-Skill Distillation** Automatically surfacing `skills/` on wake so an agent can study an Arduino or instrument datasheet PDF (text + wiring diagrams), write a permanent skill runbook, and retire the raw PDF.
 
 ---
 
@@ -75,12 +76,11 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
-- **PDF-to-Skill Distillation & Wake Discovery:** Automatically surfacing `skills/` on wake so an agent can study an Arduino or instrument datasheet PDF (text + wiring diagrams), write a permanent skill runbook, and retire the raw PDF.
 - **Live Operator Directives & Inbox Queue:** Injecting new objectives or interrupting a sleeping/running loop directly from the HUD or a watched sandbox inbox without halting the loop.
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
 - **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
-
----
+- **MCP Client:** Ability to exploit the ecosystem of MCP cli tools.
+- **Win32 Named Pipe IPC:** Allow the agent to communicate with other local processes and services in a sandboxed manner.
 
 ## License
 
