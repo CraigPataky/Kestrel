@@ -79,7 +79,7 @@ Kestrel is being built incrementally toward embodied hardware and lab automation
 - **Live Operator Directives & Inbox Queue:** Injecting new objectives or interrupting a sleeping/running loop directly from the HUD or a watched sandbox inbox without halting the loop.
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
 - **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
-- **MCP Client:** Ability to exploit the ecosystem of MCP cli tools.
+- **MCP Client:** Ability to exploit the ecosystem of MCP cli tools, but be aware this may compromise security as we don't know how secure the MCP tools are.
 - **Win32 Named Pipe IPC:** Allow the agent to communicate with other local processes and services in a sandboxed manner.
 
 ## License
