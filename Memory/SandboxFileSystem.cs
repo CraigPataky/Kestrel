@@ -8,6 +8,7 @@ namespace Kestrel.Memory;
 public sealed class SandboxFileSystem
 {
     public const string MailCredentialsRelativePath = "system/mail_credentials.toml";
+    public const string McpConfigRelativePath = "system/mcp.json";
 
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -345,7 +346,8 @@ public sealed class SandboxFileSystem
     private bool IsRestrictedSecretFullPath(string fullPath)
     {
         var normalizedRel = Path.GetRelativePath(RootPath, fullPath).Replace('\\', '/');
-        return normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase);
+        return normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
+               normalizedRel.Equals(McpConfigRelativePath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int CountOccurrences(string text, string pattern)

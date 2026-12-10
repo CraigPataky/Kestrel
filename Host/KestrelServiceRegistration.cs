@@ -36,7 +36,8 @@ public static class KestrelServiceRegistration
         services.AddSingleton<SleepController>();
         services.AddSingleton<SerialNodeManager>();
 
-        // Flat partial-class tool catalog
+        // Flat partial-class tool catalog + local CLI MCP servers
+        services.AddSingleton<McpToolManager>();
         services.AddSingleton<AgentTools>();
 
         // Agent loop & orchestration

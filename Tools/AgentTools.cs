@@ -26,13 +26,14 @@ public sealed partial class AgentTools
     private readonly SerialNodeManager _serial;
     private readonly PlannerClientFactory _plannerFactory;
     private readonly ITelemetryBus _bus;
-
+    private readonly McpToolManager _mcp;
     private readonly List<AITool> _tools;
     private readonly Dictionary<string, AIFunction> _byName = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<AITool> All => _tools;
 
     public AgentTools(
+        McpToolManager mcp,
         LoadedConfig config,
         SandboxFileSystem fs,
         AgentMemoryModule memory,
@@ -52,6 +53,7 @@ public sealed partial class AgentTools
         _serial = serial;
         _plannerFactory = plannerFactory;
         _bus = bus;
+        _mcp = mcp;
 
         _tools =
         [
@@ -82,6 +84,8 @@ public sealed partial class AgentTools
             AIFunctionFactory.Create(SendEmail),
             AIFunctionFactory.Create(EnterSleep),
         ];
+
+        _tools.AddRange(_mcp.Tools);
 
         foreach (var tool in _tools)
         {

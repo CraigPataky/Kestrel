@@ -13,7 +13,7 @@ Most LLM setups either trap capable models inside a brittle chat UI or wire them
 1. **Maximum Cognitive Autonomy Inside Hard Deterministic Rails**
    The agent decides what to inspect, what to remember, what skills to write, and how long to sleep—while host safety is enforced unconditionally in code (`SandboxFileSystem`, write-protected `system/` files, serial TX arming gates, hardware E-STOP, step caps, and clamped sleep bounds).
 2. **Strictly Tool-Using, Never a Chatbot**
-   Kestrel enforces tool-only execution at both the prompt level and the API level (`ChatToolMode.RequireAny`, `AllowMultipleToolCalls = false`). Un-tooled plain-text replies are rejected as protocol errors. Any human-facing communication must pass through an explicit, auditable tool (such as `Comment`, or future mail tools).
+   Kestrel enforces tool-only execution at both the prompt level and the API level (`ChatToolMode.RequireAny`, `AllowMultipleToolCalls = false`). Un-tooled plain-text replies are rejected as protocol errors. Any human-facing communication must pass through an explicit, auditable tool (such as `Comment`, `FetchInbox`, or `SendEmail`).
 3. **Synchronous Single-Threaded Gear Train**
    Every awake episode advances one deterministic step at a time on a dedicated worker thread:
    `Wake → Think → Execute 1 Synchronous Tool → Observe → Repeat → EnterSleep`
@@ -44,21 +44,25 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
   *Shinn et al., ["Reflexion: Language Agents with Verbal Reinforcement Learning"](https://arxiv.org/abs/2303.11366) (NeurIPS 2023); Park et al., ["Generative Agents: Interactive Simulacra of Human Behavior"](https://arxiv.org/abs/2304.03442) (UIST 2023).*
 - **Updatable Procedural Memory & Self-Authored Skill Libraries (`skills/` + PDF Manual Ingestion):** Treating procedural "how-to" knowledge as an updatable, agent-maintained artifact—distilling trajectories and technical manuals into step-by-step skill files while pruning stale procedures—drives sustained reliability gains and even transfers effectively across model tiers.
   *Wang et al., ["Voyager: An Open-Ended Embodied Agent with Large Language Models"](https://arxiv.org/abs/2305.16291) (2023); Fang et al., ["Memp: Exploring Agent Procedural Memory"](https://arxiv.org/abs/2508.06433) (2025).*
-- **The Agent Internet / Protocol Architecture Papers:** Recent multi-agent interoperability papers explicitly use SMTP/IMAP as the reference model for how independent agents should communicate asynchronously across organizational boundaries without a central broker.
+- **The Agent Internet & Asynchronous Protocol Architecture:** Recent multi-agent interoperability literature explicitly cites SMTP/IMAP as a proven reference model for how independent agents can communicate asynchronously across organizational boundaries without a central broker.
+- **MCP Tool Scaling & Context Bloat:** Recent MCP scaling studies document a consistent practical ceiling—shoving dozens of MCP JSON schemas into every prompt wastes context and hurts tool-selection accuracy, whereas dynamic retrieval or on-demand tool discovery outperforms static eager-loading as tool counts grow.
+  *Gan & Sun, ["RAG-MCP: Mitigating Prompt Bloat in LLM Tool Selection via Retrieval-Augmented Generation"](https://arxiv.org/abs/2505.03275) (2025); Lumer et al., ["ScaleMCP: Dynamic and Auto-Synchronizing Model Context Protocol Tools for LLM Agents"](https://arxiv.org/abs/2505.06416) (2025); Fei et al., ["MCP-Zero: Active Tool Discovery for Autonomous LLM Agents"](https://arxiv.org/abs/2506.01056) (2025).*
+
 ---
 
 ## Current Capabilities
 
 - **WPF + WebView2 Operator Console (`MainWindow` / `WebUI/index.html`):** Live dark-chassis HUD displaying tool call/result traces, context-budget telemetry, live camera preview, journal entries, sleep/wake chrono state, serial TX arming toggle, and `[ESC]` Hardware E-STOP.
-- **Hardened Sandbox Filesystem & Archives (`SandboxFileSystem`):** Path-traversal, symlink/junction, ADS, reserved device name, Zip Slip/Zip Bomb, `system/` write/edit/delete protections, and read/search/archive exclusion for credential files (`system/mail_credentials.toml`), exposing `ReadFile`, `WriteFile`, `EditFile`, `DeleteFile`, `ListFiles`, `SearchFiles`, `ZipFiles`, and `UnzipFile`.
+- **Hardened Sandbox Filesystem & Archives (`SandboxFileSystem`):** Path-traversal, symlink/junction, ADS, reserved device name, Zip Slip/Zip Bomb, `system/` write/edit/delete protections, and read/search/archive exclusion for credential and config files (`system/mail_credentials.toml`, `system/mcp.json`), exposing `ReadFile`, `WriteFile`, `EditFile`, `DeleteFile`, `ListFiles`, `SearchFiles`, `ZipFiles`, and `UnzipFile`.
 - **Continuity & Identity (`AgentMemoryModule` / `AgentIdentityModule`):** JSON key-value state (`system/state.json`), rolling 25-entry logbook (`system/journal.txt`), `Comment` operator telemetry, and auto-seeded protected identity documents (`framework.md`, `persona.md`, `job_description.md`).
 - **Environment & Time Awareness (`AgentTools.Environment`):** Local/UTC wake header timestamps plus `GetEnvironmentInfo` reporting local time/timezone, OS/CPU/RAM, sandbox free disk space, available/open serial COM ports, network status, and hardware/REST/mail capability gates.
 - **Optics & Visual Inspection (`OpticsService` / `AgentTools.Optics`):** OpenCV camera stream preview, `CaptureSnapshot`, and synchronous multimodal `InspectImage`.
 - **PDF Manual & Schematic Inspection (`AgentTools.Pdf`):** `GetPdfInfo` (metadata & bookmarks/TOC), `SearchPdf`, `ReadPdfPages` (reading-order extraction via PdfPig), and `InspectPdfPage` (in-memory page rendering via PDFtoImage sent to the vision model to read schematics, pinouts, charts, and scanned pages).
 - **Controlled Cloud / REST I/O (`AgentTools.Rest`):** `HttpGet`, `HttpPost`, and `HttpPut` with inline-or-sandbox-file payloads, `User-Agent` header, HTML boilerplate stripping, binary guards, and `[hardware.rest]` safety gating (`enabled`, `allow_mutations`, `timeout_seconds`).
-- **POP3/SMTP Email & Sleep Wakeups (`KestrelMailTools` / `AgentTools.Mail` / `SleepController`):** Non-destructive POP3 mailbox polling during sleep (default 5 minutes, interrupting sleep with `MAIL_AVAILABLE` without popping), agent-controlled `FetchInbox` and `SendEmail`, per-sandbox credentials/policies in `system/mail_credentials.toml`, `trusted_source_addresses` filtering (untrusted spam deleted on fetch), and `allowed_destination_addresses` outbound gating.  Allows operator or other agents to send new objectives or early-wake interrupts via email to the agent's sandbox inbox.
+- **POP3/SMTP Email & Sleep Wakeups (`KestrelMailTools` / `AgentTools.Mail` / `SleepController`):** Non-destructive POP3 mailbox polling during sleep (default 5 minutes, interrupting sleep with `MAIL_AVAILABLE` without popping), agent-controlled `FetchInbox` and `SendEmail`, per-sandbox credentials/policies in `system/mail_credentials.toml`, `trusted_source_addresses` filtering (untrusted spam deleted on fetch), and `allowed_destination_addresses` outbound gating. Allows an operator or other agents to send new objectives or early-wake interrupts via email to the agent's sandbox inbox.
 - **Agent-Controlled Chrono (`SleepController`):** Synchronous timed sleep via `EnterSleep(durationMinutes, wakeObjective)` plus incoming-mail and operator early-wake overrides.
-- **PDF-to-Skill Distillation** Automatically surfacing `skills/` on wake so an agent can study an Arduino or instrument datasheet PDF (text + wiring diagrams), write a permanent skill runbook, and retire the raw PDF.
+- **PDF-to-Skill Distillation (`skills/`):** Combining PDF text/diagram inspection with sandbox file tools so an agent can study an Arduino or instrument datasheet PDF, author a reusable runbook under `skills/`, and retire the raw PDF.
+- **Local `stdio` MCP Client (`McpToolManager` / `ModelContextProtocol.Core`):** Connects to external CLI MCP servers configured in `system/mcp.json` and exposes their tools to the agent; note that third-party MCP servers run outside Kestrel's security boundary and cannot be guaranteed by the harness.
 
 ---
 
@@ -68,7 +72,7 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 2. Configuration and credentials live outside the repository under `C:\kestrel\`:
    - `C:\kestrel\kestrel.toml` — runtime, sandbox root (`C:\kestrel\agents\default`), and sleep bounds (auto-created with defaults on first boot if missing).
    - `C:\kestrel\llmcredentials.toml` — model provider, endpoint, model name, and API key (never committed to git).
-3. Build and run `Harness.csproj` (`x64`). On first run, Kestrel seeds `system/framework.md`, `system/persona.md`, `system/job_description.md`, and `system/mail_credentials.toml` inside the sandbox if they do not yet exist.
+3. Build and run `Harness.csproj` (`x64`). On first run, Kestrel seeds `system/framework.md`, `system/persona.md`, `system/job_description.md`, `system/mail_credentials.toml`, and `system/mcp.json` inside the sandbox if they do not yet exist.
 
 ---
 
@@ -76,11 +80,13 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
+- **PDF-to-Skill Wake Discovery:** Automatically surfacing `skills/` indexes/summaries on wake so newly awakened episodes immediately discover previously authored runbooks.
 - **Live Operator Directives & Inbox Queue:** Injecting new objectives or interrupting a sleeping/running loop directly from the HUD or a watched sandbox inbox without halting the loop.
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
 - **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
-- **MCP Client:** Ability to exploit the ecosystem of MCP cli tools, but be aware this may compromise security as we don't know how secure the MCP tools are.
-- **Win32 Named Pipe IPC:** Allow the agent to communicate with other local processes and services in a sandboxed manner.
+- **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner.
+
+---
 
 ## License
 
