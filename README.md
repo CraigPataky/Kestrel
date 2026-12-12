@@ -47,6 +47,12 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 - **The Agent Internet & Asynchronous Protocol Architecture:** Recent multi-agent interoperability literature explicitly cites SMTP/IMAP as a proven reference model for how independent agents can communicate asynchronously across organizational boundaries without a central broker.
 - **MCP Tool Scaling & Context Bloat:** Recent MCP scaling studies document a consistent practical ceiling—shoving dozens of MCP JSON schemas into every prompt wastes context and hurts tool-selection accuracy, whereas dynamic retrieval or on-demand tool discovery outperforms static eager-loading as tool counts grow.
   *Gan & Sun, ["RAG-MCP: Mitigating Prompt Bloat in LLM Tool Selection via Retrieval-Augmented Generation"](https://arxiv.org/abs/2505.03275) (2025); Lumer et al., ["ScaleMCP: Dynamic and Auto-Synchronizing Model Context Protocol Tools for LLM Agents"](https://arxiv.org/abs/2505.06416) (2025); Fei et al., ["MCP-Zero: Active Tool Discovery for Autonomous LLM Agents"](https://arxiv.org/abs/2506.01056) (2025).*
+- **Anthropic Engineering, "How we built our multi-agent research system"** (June 2025)
+Industry report showing that the biggest practical gain from spawning separate specialized agents is context-window isolation and compression: each agent keeps its own clean working trace and role framing, preventing one agent's noisy intermediate tool outputs from degrading another's reasoning, and hands off only concise artifacts. It also notes that identical prompts produce correlated errors across agents, making distinct role/temperament framing practically useful.
+- **Hong et al., "MetaGPT: Meta Programming for a Multi-Agent Collaborative Framework"** (arXiv:2308.00352, ICLR 2024)
+Shows that pairing distinct agent roles/job descriptions with structured artifact handoffs (like files or structured emails, rather than unstructured group chat) dramatically lowers cascading hallucinations.
+
+
 
 ---
 
