@@ -92,7 +92,7 @@ Kestrel is being built incrementally toward embodied hardware and lab automation
 
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
 - **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
-- **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner. The advantage is the agent can do many things through this interface without new tools.
+- **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner. The agent can do many things through this interface without new tools.
 
 ---
 
