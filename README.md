@@ -52,8 +52,9 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 
 ## Current Capabilities
 
-- **WPF + WebView2 Operator Console (`MainWindow` / `WebUI/index.html`):** Live dark-chassis HUD displaying tool call/result traces, context-budget telemetry, live camera preview, journal entries, sleep/wake chrono state, serial TX arming toggle, and `[ESC]` Hardware E-STOP.
-- **Hardened Sandbox Filesystem & Archives (`SandboxFileSystem`):** Path-traversal, symlink/junction, ADS, reserved device name, Zip Slip/Zip Bomb, `system/` write/edit/delete protections, and read/search/archive exclusion for credential and config files (`system/mail_credentials.toml`, `system/mcp.json`), exposing `ReadFile`, `WriteFile`, `EditFile`, `DeleteFile`, `ListFiles`, `SearchFiles`, `ZipFiles`, and `UnzipFile`.
+- **Self-Contained Multi-Instance Agent Folders (`KestrelConfigLoader` / `App` / `MainWindow`):** Each agent folder (default `C:\kestrel\agents\default`, or any folder passed via CLI argument such as `Kestrel.exe C:\kestrel\agents\leon` or `--agent <path>`) is a standalone unit containing its own `system/` configs, credentials, identity files, memory, and sandbox workspace. Per-folder named mutexes prevent duplicate launches against the same folder, while isolated WebView2 user-data folders under `%LOCALAPPDATA%\Kestrel\WebView2\` allow multiple agents to run simultaneously on one PC.
+- **WPF + WebView2 Operator Console (`MainWindow` / `WebUI/index.html`):** Live dark-chassis HUD displaying `<CALLSIGN> // <FULL_AGENT_PATH>` in the title and header, tool call/result traces, context-budget telemetry, live camera preview, journal entries, sleep/wake chrono state, slim read-only status strip (`MODEL`, `SANDBOX`, `MAIL POLL`, `LOCAL` clock), serial TX arming toggle, and `[ESC]` Hardware E-STOP.
+- **Hardened Sandbox Filesystem & Archives (`SandboxFileSystem`):** Path-traversal, symlink/junction, ADS, reserved device name, Zip Slip/Zip Bomb, `system/` write/edit/delete protections, `ListFiles` omission of `system/`, and read/search/archive exclusion for credential and host config files (`system/kestrel.toml`, `system/llmcredentials.toml`, `system/mail_credentials.toml`, `system/mcp.json`), exposing `ReadFile`, `WriteFile`, `EditFile`, `DeleteFile`, `ListFiles`, `SearchFiles`, `ZipFiles`, and `UnzipFile`.
 - **Continuity & Identity (`AgentMemoryModule` / `AgentIdentityModule`):** JSON key-value state (`system/state.json`), rolling 25-entry logbook (`system/journal.txt`), `Comment` operator telemetry, and auto-seeded protected identity documents (`framework.md`, `persona.md`, `job_description.md`).
 - **Environment & Time Awareness (`AgentTools.Environment`):** Local/UTC wake header timestamps plus `GetEnvironmentInfo` reporting local time/timezone, OS/CPU/RAM, sandbox free disk space, available/open serial COM ports, network status, and hardware/REST/mail capability gates.
 - **Optics & Visual Inspection (`OpticsService` / `AgentTools.Optics`):** OpenCV camera stream preview, `CaptureSnapshot`, and synchronous multimodal `InspectImage`.
@@ -68,11 +69,14 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 
 ## Configuration & Running (Windows x64)
 
-1. Open `Kestrel.slnx` in Visual Studio (`net10.0-windows`, **`x64`** platform).
-2. Configuration and credentials live outside the repository under `C:\kestrel\`:
-   - `C:\kestrel\kestrel.toml` — runtime, sandbox root (`C:\kestrel\agents\default`), and sleep bounds (auto-created with defaults on first boot if missing).
-   - `C:\kestrel\llmcredentials.toml` — model provider, endpoint, model name, and API key (never committed to git).
-3. Build and run `Harness.csproj` (`x64`). On first run, Kestrel seeds `system/framework.md`, `system/persona.md`, `system/job_description.md`, `system/mail_credentials.toml`, and `system/mcp.json` inside the sandbox if they do not yet exist.
+1. Open `Kestrel.slnx` in Visual Studio (`net10.0-windows`, **`x64`** platform) and build `Harness.csproj`.
+2. Launch `Kestrel.exe` with no arguments to use the default agent folder (`C:\kestrel\agents\default`), or pass a target folder path (`Kestrel.exe C:\kestrel\agents\leon` or `Kestrel.exe --agent C:\kestrel\agents\leon`) to run separate, self-contained agent instances side by side.
+3. On first run for an agent folder, Kestrel automatically seeds its protected `system/` files if they do not yet exist:
+   - `system/kestrel.toml` — callsign (`[system].callsign`), sleep bounds, optics, serial, and REST gates.
+   - `system/llmcredentials.toml` — model provider, endpoint, model name, and API key (never committed to git).
+   - `system/mail_credentials.toml` — POP3/SMTP credentials, poll interval, and allowlists.
+   - `system/mcp.json` — optional local `stdio` MCP server definitions.
+   - `system/framework.md`, `system/persona.md`, and `system/job_description.md` — read-only agent identity and instructions.
 
 ---
 
@@ -80,11 +84,9 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
-- **PDF-to-Skill Wake Discovery:** Automatically surfacing `skills/` indexes/summaries on wake so newly awakened episodes immediately discover previously authored runbooks.
-- **Live Operator Directives & Inbox Queue:** Injecting new objectives or interrupting a sleeping/running loop directly from the HUD or a watched sandbox inbox without halting the loop.
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
 - **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
-- **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner.
+- **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner. The advantage is the agent can do many things through this interface without new tools.
 
 ---
 
