@@ -34,11 +34,22 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     padding: 0 12px;
     -webkit-app-region: drag;
   }
-  .callsign { color: var(--amber); font-weight: bold; letter-spacing: 2px; font-size: 14px; }
-  .win-controls { -webkit-app-region: no-drag; display: flex; gap: 6px; }
+  .callsign {
+    color: var(--amber);
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    font-size: 13px;
+    min-width: 0;
+    max-width: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .win-controls { -webkit-app-region: no-drag; display: flex; gap: 6px; flex-shrink: 0; }
   button {
     background: var(--bg-recess);
     color: var(--text-main);
@@ -202,7 +213,7 @@
 </head>
 <body>
   <header>
-    <div class="callsign">KESTREL-01 // EMBODIED HARNESS TELEMETRY</div>
+    <div id="hud-callsign" class="callsign" title="">KESTREL-01 // EMBODIED HARNESS TELEMETRY</div>
     <div id="chrono-status" style="color: var(--amber);">STATE: ACTIVE // CHRONO READY</div>
     <div class="win-controls">
       <button onclick="bridge.ForceWake()">FORCE WAKE</button>
@@ -455,6 +466,15 @@
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">PLANNER RAW</span><span class="trace-block">${payload.text}</span>`);
     }
     if (type === 'CONFIG_LOADED') {
+      const callsignEl = document.getElementById('hud-callsign');
+      const callsign = (payload.callsign || 'KESTREL').trim();
+      const fullPath = payload.sandboxRoot || '';
+      const banner = fullPath ? `${callsign} // ${fullPath}` : callsign;
+      if (callsignEl) {
+        callsignEl.textContent = banner;
+        callsignEl.title = banner;
+      }
+      document.title = banner;
       if (footModelEl) footModelEl.textContent = payload.model || '--';
       if (footSandboxEl) {
         footSandboxEl.textContent = payload.sandboxRoot || '--';
@@ -463,7 +483,7 @@
       mailTelemetry.enabled = Boolean(payload.mailEnabled);
       if (typeof payload.mailPollMinutes === 'number') mailTelemetry.pollMinutes = payload.mailPollMinutes;
       refreshFooterTelemetry();
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${payload.path} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${escapeHtml(payload.path)} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`);
     }
     if (type === 'TX_ARM_STATE') {
       const lbl = document.getElementById('tx-state');

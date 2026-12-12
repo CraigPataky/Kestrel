@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Input;
 using Kestrel.Agent;
 using Kestrel.Chrono;
+using Kestrel.Config;
 using Kestrel.Hardware;
 using Kestrel.Host;
 using Kestrel.Telemetry;
@@ -13,6 +14,7 @@ namespace Kestrel;
 
 public partial class MainWindow : Window
 {
+    private readonly LoadedConfig _config;
     private readonly KestrelRuntimeHost _runtime;
     private readonly WebViewTelemetryBus _telemetryBus;
     private readonly AgentLoopEngine _loop;
@@ -21,6 +23,7 @@ public partial class MainWindow : Window
     private readonly OpticsService _optics;
 
     public MainWindow(
+        LoadedConfig config,
         KestrelRuntimeHost runtime,
         WebViewTelemetryBus telemetryBus,
         AgentLoopEngine loop,
@@ -28,6 +31,7 @@ public partial class MainWindow : Window
         SerialNodeManager serial,
         OpticsService optics)
     {
+        _config = config;
         _runtime = runtime;
         _telemetryBus = telemetryBus;
         _loop = loop;
@@ -36,6 +40,11 @@ public partial class MainWindow : Window
         _optics = optics;
 
         InitializeComponent();
+
+        var callsign = string.IsNullOrWhiteSpace(_config.Options.System.Callsign)
+            ? "KESTREL"
+            : _config.Options.System.Callsign.Trim();
+        Title = $"{callsign} // {_config.SandboxRootPath}";
 
         Loaded += async (_, _) => await InitializeFaceAsync();
         Closed += (_, _) =>
@@ -47,9 +56,17 @@ public partial class MainWindow : Window
 
     private async Task InitializeFaceAsync()
     {
-        await TelemetryView.EnsureCoreWebView2Async();
+        var webViewUserDataDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Kestrel",
+            "WebView2",
+            App.ComputeAgentHash(_config.SandboxRootPath));
+        System.IO.Directory.CreateDirectory(webViewUserDataDir);
 
-        var webUiDir = Path.Combine(AppContext.BaseDirectory, "WebUI");
+        var webViewEnv = await CoreWebView2Environment.CreateAsync(userDataFolder: webViewUserDataDir);
+        await TelemetryView.EnsureCoreWebView2Async(webViewEnv);
+
+        var webUiDir = System.IO.Path.Combine(AppContext.BaseDirectory, "WebUI");
         TelemetryView.CoreWebView2.SetVirtualHostNameToFolderMapping(
             "kestrel.ui",
             webUiDir,

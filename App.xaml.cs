@@ -1,4 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 using System.Windows;
+using Kestrel.Config;
 using Kestrel.Host;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Web.WebView2.Core;
@@ -8,6 +12,7 @@ namespace Kestrel;
 public partial class App : Application
 {
     private ServiceProvider? _services;
+    private Mutex? _agentMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -28,6 +33,23 @@ public partial class App : Application
             return;
         }
 
+        var agentRoot = KestrelConfigLoader.ResolveAgentRoot(e.Args);
+        var mutexName = $"Local\\KestrelAgent_{ComputeAgentHash(agentRoot)}";
+        _agentMutex = new Mutex(initiallyOwned: true, name: mutexName, out var createdNew);
+        if (!createdNew)
+        {
+            _agentMutex.Dispose();
+            _agentMutex = null;
+            MessageBox.Show(
+                $"Another Kestrel instance is already running for:\n\n{agentRoot}\n\n" +
+                "Pass a different agent folder path on the command line to run multiple agents simultaneously.",
+                "KESTREL // INSTANCE ALREADY RUNNING",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            Shutdown(0);
+            return;
+        }
+
         base.OnStartup(e);
 
         _services = KestrelServiceRegistration.BuildServiceProvider(e.Args);
@@ -39,6 +61,29 @@ public partial class App : Application
     {
         _services?.Dispose();
         _services = null;
+
+        if (_agentMutex is not null)
+        {
+            try
+            {
+                _agentMutex.ReleaseMutex();
+            }
+            catch
+            {
+            }
+
+            _agentMutex.Dispose();
+            _agentMutex = null;
+        }
+
         base.OnExit(e);
+    }
+
+    internal static string ComputeAgentHash(string agentRoot)
+    {
+        var normalized = System.IO.Path.TrimEndingDirectorySeparator(
+            System.IO.Path.GetFullPath(agentRoot)).ToUpperInvariant();
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hash)[..16];
     }
 }

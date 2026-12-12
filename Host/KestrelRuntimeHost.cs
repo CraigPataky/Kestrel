@@ -42,6 +42,7 @@ public sealed class KestrelRuntimeHost : IDisposable
 
         _bus.Emit("CONFIG_LOADED", new
         {
+            callsign = _config.Options.System.Callsign,
             path = _config.ConfigPath,
             sandboxRoot = _config.SandboxRootPath,
             model = _config.Options.Llm.Model,
