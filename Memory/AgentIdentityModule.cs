@@ -88,6 +88,7 @@ public sealed class AgentIdentityModule
         AppendIdentitySection(sb, FrameworkPath);
         AppendIdentitySection(sb, PersonaPath);
         AppendIdentitySection(sb, JobDescriptionPath);
+        //TODO: Append a the skills available file.  
 
         return sb.ToString().TrimEnd();
     }

@@ -9,6 +9,7 @@ namespace Kestrel.Agent;
 public sealed class PlannerClientFactory
 {
     private readonly LlmOptions _llm;
+    private readonly string _llmCredentialsPath;
     private readonly ITelemetryBus _bus;
     private readonly object _gate = new();
     private IChatClient? _cachedClient;
@@ -16,6 +17,7 @@ public sealed class PlannerClientFactory
     public PlannerClientFactory(LoadedConfig config, ITelemetryBus bus)
     {
         _llm = config.Options.Llm;
+        _llmCredentialsPath = config.LlmCredentialsPath;
         _bus = bus;
     }
 
@@ -49,7 +51,7 @@ public sealed class PlannerClientFactory
                     {
                         mode = "DISABLED",
                         provider = _llm.Provider,
-                        reason = "Missing api_key in C:\\kestrel\\llmcredentials.toml (or KESTREL_LLM_KEY env var)."
+                        reason = $"Missing api_key in {_llmCredentialsPath} (or {_llm.ApiKeyEnv} env var)."
                     });
                     return null;
                 }

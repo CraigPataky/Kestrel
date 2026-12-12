@@ -7,6 +7,8 @@ namespace Kestrel.Memory;
 
 public sealed class SandboxFileSystem
 {
+    public const string KestrelConfigRelativePath = "system/kestrel.toml";
+    public const string LlmCredentialsRelativePath = "system/llmcredentials.toml";
     public const string MailCredentialsRelativePath = "system/mail_credentials.toml";
     public const string McpConfigRelativePath = "system/mcp.json";
 
@@ -139,10 +141,11 @@ public sealed class SandboxFileSystem
                 ? RootPath
                 : ResolveSafePath(relativeDir);
 
-            if (!Directory.Exists(dir))
+            if (IsProtectedSystemPath(dir) || !Directory.Exists(dir))
                 return "[]";
 
             var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
+                .Where(f => !IsProtectedSystemPath(f))
                 .Select(f => Path.GetRelativePath(RootPath, f).Replace('\\', '/'));
             return JsonSerializer.Serialize(files);
         }
@@ -346,7 +349,9 @@ public sealed class SandboxFileSystem
     private bool IsRestrictedSecretFullPath(string fullPath)
     {
         var normalizedRel = Path.GetRelativePath(RootPath, fullPath).Replace('\\', '/');
-        return normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
+        return normalizedRel.Equals(KestrelConfigRelativePath, StringComparison.OrdinalIgnoreCase) ||
+               normalizedRel.Equals(LlmCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
+               normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
                normalizedRel.Equals(McpConfigRelativePath, StringComparison.OrdinalIgnoreCase);
     }
 

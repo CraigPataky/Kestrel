@@ -16,11 +16,8 @@ public static class KestrelServiceRegistration
     {
         var services = new ServiceCollection();
 
-        var sandboxArg = startupArgs.Length > 0 && !string.IsNullOrWhiteSpace(startupArgs[0])
-            ? startupArgs[0]
-            : null;
-
-        var loadedConfig = KestrelConfigLoader.LoadOrCreate(sandboxArgOverride: sandboxArg);
+        var agentRoot = KestrelConfigLoader.ResolveAgentRoot(startupArgs);
+        var loadedConfig = KestrelConfigLoader.LoadOrCreate(agentDirArg: agentRoot);
         services.AddSingleton(loadedConfig);
 
         // Telemetry bus (buffered until WebView2 finishes loading)

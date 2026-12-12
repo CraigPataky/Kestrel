@@ -92,7 +92,7 @@ public sealed class AgentLoopEngine : IDisposable
                 {
                     mode = "STOPPED",
                     reason = "LLM_UNAVAILABLE",
-                    detail = "Planner client is not available. Check C:\\kestrel\\llmcredentials.toml."
+                    detail = $"Planner client is not available. Check {_config.LlmCredentialsPath}."
                 });
                 return "LOOP_NOT_STARTED: LLM_UNAVAILABLE";
             }
@@ -444,7 +444,6 @@ public sealed class AgentLoopEngine : IDisposable
     private List<ChatMessage> BuildInitialConversation(string objective, WakeSnapshot wake)
     {
         var nowLocal = DateTimeOffset.Now;
-
         var userPrompt =
             $"Wake time (Local): {nowLocal:yyyy-MM-dd HH:mm:ss zzz} ({TimeZoneInfo.Local.Id})\n" +
             $"Wake time (UTC): {nowLocal.ToUniversalTime():O}\n" +

@@ -8,26 +8,77 @@ namespace Kestrel.Config;
 
 public static class KestrelConfigLoader
 {
-    public const string DefaultConfigPath = @"C:\kestrel\kestrel.toml";
-    public const string DefaultLlmCredentialsPath = @"C:\kestrel\llmcredentials.toml";
-    public const string DefaultSandboxRoot = @"C:\kestrel\agents\default";
+    public const string DefaultAgentRoot = @"C:\kestrel\agents\default";
+    public const string ConfigRelativePath = @"system\kestrel.toml";
+    public const string LlmCredentialsRelativePath = @"system\llmcredentials.toml";
 
     private static readonly TomlSerializerOptions TomlOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
-    public static LoadedConfig LoadOrCreate(
-        string? sandboxArgOverride = null,
-        string configPath = DefaultConfigPath,
-        string llmCredentialsPath = DefaultLlmCredentialsPath)
+    public static string ResolveAgentRoot(string[]? startupArgs)
     {
+        var cliArg = ExtractAgentDirArg(startupArgs);
+        return ResolveAgentRoot(cliArg);
+    }
+
+    public static string ResolveAgentRoot(string? cliOverride)
+    {
+        var raw = string.IsNullOrWhiteSpace(cliOverride)
+            ? DefaultAgentRoot
+            : Environment.ExpandEnvironmentVariables(cliOverride.Trim().Trim('"'));
+
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+    }
+
+    private static string? ExtractAgentDirArg(string[]? startupArgs)
+    {
+        if (startupArgs is null || startupArgs.Length == 0)
+            return null;
+
+        for (int i = 0; i < startupArgs.Length; i++)
+        {
+            var arg = startupArgs[i];
+            if (string.IsNullOrWhiteSpace(arg))
+                continue;
+
+            if ((arg.Equals("--agent", StringComparison.OrdinalIgnoreCase) ||
+                 arg.Equals("-a", StringComparison.OrdinalIgnoreCase)) &&
+                i + 1 < startupArgs.Length &&
+                !string.IsNullOrWhiteSpace(startupArgs[i + 1]))
+            {
+                return startupArgs[i + 1];
+            }
+
+            if (arg.StartsWith("--agent=", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = arg["--agent=".Length..];
+                if (!string.IsNullOrWhiteSpace(value))
+                    return value;
+            }
+
+            if (!arg.StartsWith('-'))
+                return arg;
+        }
+
+        return null;
+    }
+
+    public static LoadedConfig LoadOrCreate(string? agentDirArg = null)
+    {
+        var resolvedAgentRoot = ResolveAgentRoot(agentDirArg);
+        Directory.CreateDirectory(resolvedAgentRoot);
+
+        var configPath = Path.Combine(resolvedAgentRoot, ConfigRelativePath);
+        var llmCredentialsPath = Path.Combine(resolvedAgentRoot, LlmCredentialsRelativePath);
         EnsureParentDirectory(configPath);
 
         KestrelOptions options;
         if (!File.Exists(configPath))
         {
             options = new KestrelOptions();
+            options.System.SandboxRoot = resolvedAgentRoot;
             options.Agents.Add(new AgentProfileOptions());
             File.WriteAllText(configPath, TomlSerializer.Serialize(options, TomlOptions));
         }
@@ -39,11 +90,11 @@ public static class KestrelConfigLoader
 
         options.Llm = LoadOrCreateLlmCredentials(llmCredentialsPath, options.Llm);
         NormalizeChrono(options.Chrono);
-        var resolvedSandbox = ResolveSandboxRoot(sandboxArgOverride, options.System.SandboxRoot, configPath);
-        options.System.SandboxRoot = resolvedSandbox;
-        Directory.CreateDirectory(resolvedSandbox);
 
-        return new LoadedConfig(configPath, llmCredentialsPath, resolvedSandbox, options);
+        // Always bind SandboxRoot to the active agent folder so cloned folders never point back to an old path.
+        options.System.SandboxRoot = resolvedAgentRoot;
+
+        return new LoadedConfig(configPath, llmCredentialsPath, resolvedAgentRoot, options);
     }
 
     private static LlmOptions LoadOrCreateLlmCredentials(string credentialsPath, LlmOptions fallbackFromMainConfig)
@@ -187,24 +238,6 @@ public static class KestrelConfigLoader
     {
         if (chrono.MinSleepMinutes <= 0) chrono.MinSleepMinutes = 1.0;
         if (chrono.MaxSleepMinutes < chrono.MinSleepMinutes) chrono.MaxSleepMinutes = chrono.MinSleepMinutes;
-    }
-
-    private static string ResolveSandboxRoot(string? cliOverride, string? configuredSandbox, string configPath)
-    {
-        if (!string.IsNullOrWhiteSpace(cliOverride))
-            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(cliOverride.Trim().Trim('"')));
-
-        if (!string.IsNullOrWhiteSpace(configuredSandbox))
-        {
-            var expanded = Environment.ExpandEnvironmentVariables(configuredSandbox.Trim().Trim('"'));
-            if (Path.IsPathRooted(expanded))
-                return Path.GetFullPath(expanded);
-
-            var configDir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? AppContext.BaseDirectory;
-            return Path.GetFullPath(Path.Combine(configDir, expanded));
-        }
-
-        return Path.GetFullPath(DefaultSandboxRoot);
     }
 
     private static void EnsureParentDirectory(string filePath)
