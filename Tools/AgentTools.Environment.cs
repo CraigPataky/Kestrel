@@ -85,7 +85,15 @@ public sealed partial class AgentTools
                     allowMutations = _config.Options.Hardware.Rest.AllowMutations,
                     timeoutSeconds = _config.Options.Hardware.Rest.TimeoutSeconds
                 },
-                mail = _mail.GetEnvironmentSummary()
+                mail = _mail.GetEnvironmentSummary(),
+                ipc = new
+                {
+                    enabled = _config.Options.Hardware.Ipc.Enabled,
+                    defaultReadTimeoutMs = _config.Options.Hardware.Ipc.DefaultReadTimeoutMs,
+                    allowedPipes = _config.Options.Hardware.Ipc.AllowedPipes.Count == 0
+                        ? (object)"ANY_VALID_PIPE"
+                        : _config.Options.Hardware.Ipc.AllowedPipes
+                }
             }
         };
 

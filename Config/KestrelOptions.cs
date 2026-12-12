@@ -19,7 +19,7 @@ public sealed class SystemOptions
 
 public sealed class LlmOptions
 {
-    public string Provider { get; set; } = "azure-foundry";
+    public string Provider { get; set; } = "ollama";
     public string Endpoint { get; set; } = "http://localhost:11434";
     public string Model { get; set; } = "qwen2.5:14b";
     public string ApiKey { get; set; } = string.Empty;
@@ -59,6 +59,7 @@ public sealed class HardwareOptions
     public SerialOptions Serial { get; set; } = new();
     public OpticsOptions Optics { get; set; } = new();
     public RestOptions Rest { get; set; } = new();
+    public IpcOptions Ipc { get; set; } = new();
 }
 
 public sealed class SerialOptions
@@ -84,6 +85,13 @@ public sealed class RestOptions
     public bool Enabled { get; set; } = true;
     public bool AllowMutations { get; set; } = false;
     public int TimeoutSeconds { get; set; } = 15;
+}
+
+public sealed class IpcOptions
+{
+    public bool Enabled { get; set; } = true;
+    public int DefaultReadTimeoutMs { get; set; } = 10_000;
+    public List<string> AllowedPipes { get; set; } = new();
 }
 
 public sealed class AgentProfileOptions

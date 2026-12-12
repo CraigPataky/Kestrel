@@ -29,6 +29,7 @@ public static class KestrelServiceRegistration
         services.AddSingleton<AgentMemoryModule>();
         services.AddSingleton<AgentIdentityModule>();
         services.AddSingleton<KestrelMailTools>();
+        services.AddSingleton<NamedPipeIpcClient>();
         services.AddSingleton<OpticsService>();
         services.AddSingleton<SleepController>();
         services.AddSingleton<SerialNodeManager>();
