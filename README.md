@@ -71,6 +71,7 @@ Shows that pairing distinct agent roles/job descriptions with structured artifac
 - **PDF-to-Skill Distillation (`skills/`):** Combining PDF text/diagram inspection with sandbox file tools so an agent can study an Arduino or instrument datasheet PDF, author a reusable runbook under `skills/`, and retire the raw PDF.
 - **Local `stdio` MCP Client (`McpToolManager` / `ModelContextProtocol.Core`):** Connects to external CLI MCP servers configured in `system/mcp.json` and exposes their tools to the agent; note that third-party MCP servers run outside Kestrel's security boundary and cannot be guaranteed by the harness.
 - **Win32 Named Pipe IPC:** Allowing the agent to communicate with other local processes and services in a sandboxed manner. The agent can do many things through this interface without new tools.
+- **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
 
 ---
 
@@ -92,7 +93,7 @@ Shows that pairing distinct agent roles/job descriptions with structured artifac
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
-- **Expanded Provider Support:** Native Google Gemini integration (`Google.GenAI`) alongside Azure Foundry and OpenAI.
+- **Enforced Token Limit Per Wake:** When token usage during a given wake period exceeds a set limit, lock down all tools except for file writing, journaling, and state saving and inject a prompt so the LLM is compelled to record its state before ending wake cycle.
 
 ---
 

@@ -10,7 +10,7 @@ namespace Kestrel.Tools;
 
 public sealed partial class AgentTools
 {
-    [Description("Inspect current local/UTC time, timezone, OS and machine details, RAM, sandbox disk space, available serial COM ports, network status, and hardware/REST/mail capability gates.")]
+    [Description("Inspect agent callsign, active LLM provider/model and context limit, current local/UTC time, timezone, OS and machine details, RAM, sandbox disk space, available serial COM ports, network status, and hardware/REST/mail/IPC capability gates.")]
     public string GetEnvironmentInfo()
     {
         var nowLocal = DateTimeOffset.Now;
@@ -36,6 +36,13 @@ public sealed partial class AgentTools
 
         var payload = new
         {
+            agent = new
+            {
+                callsign = _config.Options.System.Callsign,
+                provider = _config.Options.Llm.Provider,
+                model = _config.Options.Llm.Model,
+                maxContextMessages = _config.Options.Llm.MaxContextMessages
+            },
             time = new
             {
                 local = nowLocal.ToString("yyyy-MM-dd HH:mm:ss zzz"),
