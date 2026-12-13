@@ -2,13 +2,13 @@
 
 **A deterministic, synchronous `.NET 10` runtime harness for embodied, tool-only autonomous LLM agents on Windows.**
 
-Project Kestrel provides the runtime body, hardened sandbox, long-term memory, vision, document readers, and live operator telemetry console ("face" HUD) needed for a frontier language model to operate as a grounded, persistent worker rather than a stateless chatbot.
+Project Kestrel provides the runtime body, hardened sandbox, long-term memory, vision, document readers, and live operator telemetry console ("face" HUD) needed for a frontier language model to operate as a grounded, persistent worker.  
 
 ---
 
 ## Philosophy
 
-Most LLM setups either trap capable models inside a brittle chat UI or wire them into chaotic, parallel async pipelines where failures and side effects are hard to reason about. Kestrel takes a different approach:
+Most LLM setups either trap capable models inside chat UI or wire them into, parallel async pipelines where failures and side effects are hard to reason about. Kestrel takes a different approach by being maximally synchronous.  I'd rather be easily auditable and a little slower than operate at maximum speed.   I've also been paying attention to frontier research and doing my best to incorporate features studied in private labs and public universities. 
 
 1. **Maximum Cognitive Autonomy Inside Hard Deterministic Rails**
    The agent decides what to inspect, what to remember, what skills to write, and how long to sleep—while host safety is enforced unconditionally in code (`SandboxFileSystem`, write-protected `system/` files, serial TX arming gates, hardware E-STOP, step caps, and clamped sleep bounds).
