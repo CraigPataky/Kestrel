@@ -139,10 +139,12 @@ public sealed class KestrelMailTools
     public string SendEmail(
         string to,
         string subject,
-        string body,
+        string body = "",
         string? attachmentPath = null,
         string? inReplyTo = null,
-        bool urgent = false)
+        bool urgent = false,
+        string? htmlBody = null,
+        string? htmlBodyFile = null)
     {
         var settings = _store.Load();
         if (!settings.IsConfiguredForSmtp(out var configError))
@@ -157,6 +159,47 @@ public sealed class KestrelMailTools
         var recipients = parsedList.Mailboxes.ToList();
         if (!settings.IsAllowedDestination(recipients, out var blockedRecipient))
             return $"ERR_DESTINATION_NOT_ALLOWED: Recipient '{blockedRecipient}' is not listed in allowed_destination_addresses.";
+
+        var hasInlineHtml = !string.IsNullOrWhiteSpace(htmlBody);
+        var hasHtmlFile = !string.IsNullOrWhiteSpace(htmlBodyFile);
+        if (hasInlineHtml && hasHtmlFile)
+            return "ERR_MAIL_AMBIGUOUS_HTML_BODY: Provide either inline 'htmlBody' OR 'htmlBodyFile', not both.";
+
+        string? resolvedHtml = null;
+        if (hasInlineHtml)
+        {
+            resolvedHtml = htmlBody;
+        }
+        else if (hasHtmlFile)
+        {
+            var cleanHtmlPath = htmlBodyFile!.Trim();
+            if (!_fs.IsAllowed(cleanHtmlPath))
+                return $"ERR_PATH_NOT_ALLOWED: {htmlBodyFile}";
+
+            if (_fs.IsRestrictedSecretPath(cleanHtmlPath))
+                return $"ERR_RESTRICTED_SECRET_FILE: {htmlBodyFile} cannot be sent.";
+
+            var fullHtmlPath = _fs.ResolveSafePath(cleanHtmlPath);
+            if (!File.Exists(fullHtmlPath))
+                return $"ERR_HTML_BODY_FILE_MISSING: {htmlBodyFile}";
+
+            var maxHtmlBytes = Math.Min(settings.MaxAttachmentMb * 1024L * 1024L, 2L * 1024 * 1024);
+            if (new FileInfo(fullHtmlPath).Length > maxHtmlBytes)
+                return $"ERR_HTML_BODY_TOO_LARGE: {htmlBodyFile} exceeds {maxHtmlBytes / (1024 * 1024)} MB limit.";
+
+            var htmlBytes = File.ReadAllBytes(fullHtmlPath);
+            int checkLen = Math.Min(htmlBytes.Length, 512);
+            for (int i = 0; i < checkLen; i++)
+            {
+                if (htmlBytes[i] == 0)
+                    return $"ERR_HTML_BODY_BINARY: {htmlBodyFile} appears to be a binary file; pass it via 'attachmentPath' instead.";
+            }
+
+            resolvedHtml = System.Text.Encoding.UTF8.GetString(htmlBytes);
+        }
+
+        if (string.IsNullOrWhiteSpace(body) && string.IsNullOrWhiteSpace(resolvedHtml))
+            return "ERR_MAIL_EMPTY_BODY: Provide 'body' (plain text), 'htmlBody', or 'htmlBodyFile'.";
 
         try
         {
@@ -174,7 +217,18 @@ public sealed class KestrelMailTools
                 msg.Headers.Add("X-Kestrel-Urgent", "true");
             }
 
-            var builder = new BodyBuilder { TextBody = body ?? string.Empty };
+            var resolvedText = !string.IsNullOrWhiteSpace(body)
+                ? body
+                : ConvertHtmlToReadableText(resolvedHtml!);
+
+            var builder = new BodyBuilder
+            {
+                TextBody = resolvedText
+            };
+
+            if (!string.IsNullOrWhiteSpace(resolvedHtml))
+                builder.HtmlBody = resolvedHtml;
+
             string? cleanAttachment = null;
 
             if (!string.IsNullOrWhiteSpace(attachmentPath))
@@ -215,6 +269,7 @@ public sealed class KestrelMailTools
                 to = toSummary,
                 subject = Clip(msg.Subject, 140),
                 urgent,
+                html = !string.IsNullOrWhiteSpace(resolvedHtml),
                 attachment = cleanAttachment
             });
 
