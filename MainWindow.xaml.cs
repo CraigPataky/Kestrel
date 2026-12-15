@@ -5,6 +5,7 @@ using System.Windows.Input;
 using Kestrel.Agent;
 using Kestrel.Chrono;
 using Kestrel.Config;
+using Kestrel.Documents;
 using Kestrel.Hardware;
 using Kestrel.Host;
 using Kestrel.Telemetry;
@@ -21,6 +22,8 @@ public partial class MainWindow : Window
     private readonly SleepController _chrono;
     private readonly SerialNodeManager _serial;
     private readonly OpticsService _optics;
+    private readonly DocumentRenderService _docRenderer;
+    private Microsoft.Web.WebView2.Wpf.WebView2? _printView;
 
     public MainWindow(
         LoadedConfig config,
@@ -29,7 +32,8 @@ public partial class MainWindow : Window
         AgentLoopEngine loop,
         SleepController chrono,
         SerialNodeManager serial,
-        OpticsService optics)
+        OpticsService optics,
+        DocumentRenderService docRenderer)
     {
         _config = config;
         _runtime = runtime;
@@ -38,6 +42,7 @@ public partial class MainWindow : Window
         _chrono = chrono;
         _serial = serial;
         _optics = optics;
+        _docRenderer = docRenderer;
 
         InitializeComponent();
 
@@ -49,6 +54,8 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await InitializeFaceAsync();
         Closed += (_, _) =>
         {
+            _docRenderer.DetachWebView();
+            _printView?.Dispose();
             _telemetryBus.DetachSink();
             _runtime.Dispose();
         };
@@ -65,6 +72,24 @@ public partial class MainWindow : Window
 
         var webViewEnv = await CoreWebView2Environment.CreateAsync(userDataFolder: webViewUserDataDir);
         await TelemetryView.EnsureCoreWebView2Async(webViewEnv);
+
+        _printView = new Microsoft.Web.WebView2.Wpf.WebView2
+        {
+            Width = 0,
+            Height = 0,
+            IsHitTestVisible = false,
+            Focusable = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+
+        if (Content is System.Windows.Controls.Panel rootPanel)
+        {
+            rootPanel.Children.Insert(0, _printView);
+        }
+
+        await _printView.EnsureCoreWebView2Async(webViewEnv);
+        _docRenderer.AttachWebView(Dispatcher, _printView, webViewEnv);
 
         var webUiDir = System.IO.Path.Combine(AppContext.BaseDirectory, "WebUI");
         TelemetryView.CoreWebView2.SetVirtualHostNameToFolderMapping(

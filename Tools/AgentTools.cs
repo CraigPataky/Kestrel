@@ -3,6 +3,7 @@ using Kestrel.Agent;
 using Kestrel.Chrono;
 using Kestrel.Comms;
 using Kestrel.Config;
+using Kestrel.Documents;
 using Kestrel.Hardware;
 using Kestrel.Memory;
 using Kestrel.Telemetry;
@@ -22,6 +23,7 @@ public sealed partial class AgentTools
     private readonly AgentMemoryModule _memory;
     private readonly SleepController _chrono;
     private readonly KestrelMailTools _mail;
+    private readonly DocumentRenderService _documents;
     private readonly NamedPipeIpcClient _ipc;
     private readonly OpticsService _optics;
     private readonly SerialNodeManager _serial;
@@ -40,6 +42,7 @@ public sealed partial class AgentTools
         AgentMemoryModule memory,
         SleepController chrono,
         KestrelMailTools mail,
+        DocumentRenderService documents,
         NamedPipeIpcClient ipc,
         OpticsService optics,
         SerialNodeManager serial,
@@ -52,6 +55,7 @@ public sealed partial class AgentTools
         _memory = memory;
         _chrono = chrono;
         _mail = mail;
+        _documents = documents;
         _ipc = ipc;
         _optics = optics;
         _serial = serial;
@@ -77,10 +81,12 @@ public sealed partial class AgentTools
             AIFunctionFactory.Create(UnzipFile),
             AIFunctionFactory.Create(CaptureSnapshot),
             AIFunctionFactory.Create(InspectImage),
+            AIFunctionFactory.Create(EditImage),
             AIFunctionFactory.Create(GetPdfInfo),
             AIFunctionFactory.Create(ReadPdfPages),
             AIFunctionFactory.Create(SearchPdf),
             AIFunctionFactory.Create(InspectPdfPage),
+            AIFunctionFactory.Create(RenderDocument),
             AIFunctionFactory.Create(HttpGet),
             AIFunctionFactory.Create(HttpPost),
             AIFunctionFactory.Create(HttpPut),

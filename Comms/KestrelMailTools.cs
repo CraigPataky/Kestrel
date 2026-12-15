@@ -418,6 +418,9 @@ public sealed class KestrelMailTools
             if (!_fs.IsAllowed(relPath))
                 continue;
 
+            if (part.Content is null)
+                continue;
+
             var fullPath = _fs.ResolveSafePath(relPath);
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(fullPath)!);
             var tempPath = fullPath + ".kestrel_tmp";

@@ -2,6 +2,7 @@ using Kestrel.Agent;
 using Kestrel.Chrono;
 using Kestrel.Comms;
 using Kestrel.Config;
+using Kestrel.Documents;
 using Kestrel.Hardware;
 using Kestrel.Memory;
 using Kestrel.Telemetry;
@@ -29,6 +30,7 @@ public static class KestrelServiceRegistration
         services.AddSingleton<AgentMemoryModule>();
         services.AddSingleton<AgentIdentityModule>();
         services.AddSingleton<KestrelMailTools>();
+        services.AddSingleton<DocumentRenderService>();
         services.AddSingleton<NamedPipeIpcClient>();
         services.AddSingleton<OpticsService>();
         services.AddSingleton<SleepController>();
