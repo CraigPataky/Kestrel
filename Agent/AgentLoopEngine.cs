@@ -288,7 +288,14 @@ public sealed class AgentLoopEngine : IDisposable
         int sameResultCount = 0;
         int noToolTurnCount = 0;
 
-        for (int step = 1; step <= maxSteps; step++)
+        int configuredWrapUpSteps = Math.Clamp(_config.Options.Llm.WrapUpSteps, 1, 20);
+        bool softWarningSent = false;
+        bool napLockActive = false;
+        int wrapUpTurnsRemaining = configuredWrapUpSteps;
+        string napLockReason = string.Empty;
+        int effectiveStepLimit = maxSteps;
+
+        for (int step = 1; step <= effectiveStepLimit; step++)
         {
             if (token.IsCancellationRequested || !_keepGoing)
             {
@@ -300,7 +307,9 @@ public sealed class AgentLoopEngine : IDisposable
                 cycle = cycleId,
                 episode,
                 step,
-                maxSteps,
+                maxSteps = effectiveStepLimit,
+                napLock = napLockActive,
+                wrapUpTurnsRemaining = napLockActive ? wrapUpTurnsRemaining : (int?)null,
                 objective,
                 last = Clip(lastResult)
             });
@@ -308,7 +317,7 @@ public sealed class AgentLoopEngine : IDisposable
             TrimHistoryIfNeeded(messages, _config.Options.Llm.MaxContextMessages);
 
             ChatResponse response;
-            var plannerCall = ToolTrace.Call(_bus, "AgentLoop.Planner", new { episode, step, messageCount = messages.Count });
+            var plannerCall = ToolTrace.Call(_bus, "AgentLoop.Planner", new { episode, step, messageCount = messages.Count, napLock = napLockActive });
             try
             {
                 response = _plannerClient.GetResponseAsync(messages, chatOptions, token).GetAwaiter().GetResult();
@@ -351,13 +360,37 @@ public sealed class AgentLoopEngine : IDisposable
             {
                 if (TryParseFallbackTextToolCall(response.Text, out var fallbackTool, out var fallbackArgs))
                 {
-                    var output = ExecuteTrackedSynchronousTool(fallbackTool, fallbackArgs, EstimateChars(messages), token);
-                    messages.Add(new ChatMessage(ChatRole.User, $"Tool '{fallbackTool}' result:\n{output}"));
+                    var output = ExecuteTrackedSynchronousTool(fallbackTool, fallbackArgs, EstimateChars(messages), napLockActive, token);
 
                     var sleepReq = _tools.ConsumePendingSleepRequest();
                     if (sleepReq is not null)
                     {
+                        messages.Add(new ChatMessage(ChatRole.User, $"Tool '{fallbackTool}' result:\n{output}"));
                         return new AwakeEpisodeResult(output, "AGENT_SLEEP", sleepReq.WakeObjective, sleepReq.DurationMinutes, FatalLlmError: false);
+                    }
+
+                    var budgetOutcome = ApplyTokenBudgetPolicy(
+                        episode,
+                        step,
+                        maxSteps,
+                        configuredWrapUpSteps,
+                        chatOptions,
+                        ref softWarningSent,
+                        ref napLockActive,
+                        ref wrapUpTurnsRemaining,
+                        ref napLockReason,
+                        ref effectiveStepLimit);
+
+                    messages.Add(new ChatMessage(ChatRole.User, $"Tool '{fallbackTool}' result:\n{output}{budgetOutcome.Notice}"));
+
+                    if (budgetOutcome.ForceSleepNow)
+                    {
+                        return new AwakeEpisodeResult(
+                            output,
+                            "TOKEN_LIMIT_SLEEP",
+                            "Resume work cleanly after nap-time token limit.",
+                            _chrono.MinSleepMinutes,
+                            FatalLlmError: false);
                     }
 
                     (lastResult, sameResultCount) = UpdateProgress(output, lastResult, sameResultCount);
@@ -380,6 +413,28 @@ public sealed class AgentLoopEngine : IDisposable
                     text = Clip(response.Text)
                 });
 
+                var violationBudget = ApplyTokenBudgetPolicy(
+                    episode,
+                    step,
+                    maxSteps,
+                    configuredWrapUpSteps,
+                    chatOptions,
+                    ref softWarningSent,
+                    ref napLockActive,
+                    ref wrapUpTurnsRemaining,
+                    ref napLockReason,
+                    ref effectiveStepLimit);
+
+                if (violationBudget.ForceSleepNow)
+                {
+                    return new AwakeEpisodeResult(
+                        lastResult,
+                        "TOKEN_LIMIT_SLEEP",
+                        "Resume work cleanly after nap-time token limit.",
+                        _chrono.MinSleepMinutes,
+                        FatalLlmError: false);
+                }
+
                 if (noToolTurnCount >= 3)
                 {
                     return new AwakeEpisodeResult(
@@ -392,7 +447,7 @@ public sealed class AgentLoopEngine : IDisposable
 
                 messages.Add(new ChatMessage(
                     ChatRole.User,
-                    "PROTOCOL_ERROR: Plain-text responses are forbidden. You are a tool-using agent, not a chatbot. Invoke exactly one registered tool now (use Comment to post an observation, or EnterSleep if finished)."));
+                    $"PROTOCOL_ERROR: Plain-text responses are forbidden. You are a tool-using agent, not a chatbot. Invoke exactly one registered tool now (use Comment to post an observation, or EnterSleep if finished).{violationBudget.Notice}"));
                 continue;
             }
 
@@ -403,11 +458,40 @@ public sealed class AgentLoopEngine : IDisposable
                 primaryCall.Name,
                 primaryCall.Arguments,
                 EstimateChars(messages),
+                napLockActive,
                 token);
+
+            var sleepRequest = _tools.ConsumePendingSleepRequest();
+            if (sleepRequest is not null)
+            {
+                var sleepResults = new List<AIContent>
+                {
+                    new FunctionResultContent(primaryCall.CallId, primaryOutput)
+                };
+                messages.Add(new ChatMessage(ChatRole.Tool, sleepResults));
+                return new AwakeEpisodeResult(
+                    primaryOutput,
+                    "AGENT_SLEEP",
+                    sleepRequest.WakeObjective,
+                    sleepRequest.DurationMinutes,
+                    FatalLlmError: false);
+            }
+
+            var postTurnBudget = ApplyTokenBudgetPolicy(
+                episode,
+                step,
+                maxSteps,
+                configuredWrapUpSteps,
+                chatOptions,
+                ref softWarningSent,
+                ref napLockActive,
+                ref wrapUpTurnsRemaining,
+                ref napLockReason,
+                ref effectiveStepLimit);
 
             var toolResultContents = new List<AIContent>
             {
-                new FunctionResultContent(primaryCall.CallId, primaryOutput)
+                new FunctionResultContent(primaryCall.CallId, primaryOutput + postTurnBudget.Notice)
             };
 
             for (int i = 1; i < toolCalls.Count; i++)
@@ -419,14 +503,13 @@ public sealed class AgentLoopEngine : IDisposable
 
             messages.Add(new ChatMessage(ChatRole.Tool, toolResultContents));
 
-            var sleepRequest = _tools.ConsumePendingSleepRequest();
-            if (sleepRequest is not null)
+            if (postTurnBudget.ForceSleepNow)
             {
                 return new AwakeEpisodeResult(
                     primaryOutput,
-                    "AGENT_SLEEP",
-                    sleepRequest.WakeObjective,
-                    sleepRequest.DurationMinutes,
+                    "TOKEN_LIMIT_SLEEP",
+                    "Resume work cleanly after nap-time token limit.",
+                    _chrono.MinSleepMinutes,
                     FatalLlmError: false);
             }
 
@@ -442,15 +525,108 @@ public sealed class AgentLoopEngine : IDisposable
             }
         }
 
-        return new AwakeEpisodeResult(lastResult, endReason, nextObjective, _chrono.MinSleepMinutes, FatalLlmError: false);
+        return new AwakeEpisodeResult(
+            lastResult,
+            napLockActive ? "TOKEN_LIMIT_SLEEP" : endReason,
+            napLockActive ? "Resume work cleanly after nap-time token limit." : nextObjective,
+            _chrono.MinSleepMinutes,
+            FatalLlmError: false);
+    }
+
+    private (string Notice, bool ForceSleepNow) ApplyTokenBudgetPolicy(
+        int episode,
+        int step,
+        int maxSteps,
+        int configuredWrapUpSteps,
+        ChatOptions chatOptions,
+        ref bool softWarningSent,
+        ref bool napLockActive,
+        ref int wrapUpTurnsRemaining,
+        ref string napLockReason,
+        ref int effectiveStepLimit)
+    {
+        var snap = _tokens.GetSnapshot();
+        var budget = _tokens.EvaluateBudget(snap);
+
+        if (!napLockActive && budget.IsLockdown)
+        {
+            napLockActive = true;
+            napLockReason = budget.TriggerDetail;
+            wrapUpTurnsRemaining = configuredWrapUpSteps;
+            chatOptions.Tools = [.. _tools.WrapUpOnly];
+            effectiveStepLimit = Math.Min(maxSteps + configuredWrapUpSteps, step + configuredWrapUpSteps);
+
+            _bus.Emit("AGENT_TOKEN_BUDGET_ALERT", new
+            {
+                level = "LOCKDOWN",
+                episode,
+                step,
+                reason = napLockReason,
+                wrapUpSteps = wrapUpTurnsRemaining
+            });
+
+            var notice =
+                $"\n\n[HARNESS NAP TIME — LOCKDOWN]: Token limit reached ({napLockReason}). " +
+                "All read/fetch/explore tools are now locked. Only output/commit and sleep tools remain available " +
+                "(WriteFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, SendEmail, EnterSleep). " +
+                $"Commit your progress/notes/email and call EnterSleep within {wrapUpTurnsRemaining} step(s), or the harness will force sleep.";
+            return (notice, false);
+        }
+
+        if (napLockActive)
+        {
+            wrapUpTurnsRemaining--;
+            if (wrapUpTurnsRemaining <= 0)
+            {
+                _bus.Emit("AGENT_TOKEN_BUDGET_ALERT", new
+                {
+                    level = "FORCED_SLEEP",
+                    episode,
+                    step,
+                    reason = napLockReason
+                });
+                return (string.Empty, true);
+            }
+
+            var notice =
+                $"\n\n[HARNESS NAP TIME]: Wrap-up lockdown active ({napLockReason}). " +
+                $"Remaining wrap-up step(s) before forced sleep: {wrapUpTurnsRemaining}. Finish committing and call EnterSleep.";
+            return (notice, false);
+        }
+
+        if (!softWarningSent && budget.IsDrowsy)
+        {
+            softWarningSent = true;
+            _bus.Emit("AGENT_TOKEN_BUDGET_ALERT", new
+            {
+                level = "DROWSY",
+                episode,
+                step,
+                reason = budget.TriggerDetail
+            });
+
+            var notice =
+                $"\n\n[HARNESS NOTICE — GETTING DROWSY]: {budget.TriggerDetail}. " +
+                "Start wrapping up: finish your current action, commit files/state/journal (and email if needed), and call EnterSleep soon before read/explore tools lock.";
+            return (notice, false);
+        }
+
+        return (string.Empty, false);
     }
 
     private string ExecuteTrackedSynchronousTool(
         string toolName,
         IDictionary<string, object?>? args,
         int promptChars,
+        bool napLockActive,
         CancellationToken token)
     {
+        if (napLockActive && !_tools.IsAllowedDuringWrapUp(toolName))
+        {
+            return $"ERR_TOOL_LOCKED_NAP_TIME: '{toolName}' is locked during nap-time wrap-up. " +
+                   "Use only WriteFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, SendEmail, or EnterSleep.";
+        }
+
         var output = _tools.InvokeSynchronous(toolName, args, token);
         var inputText = SerializeForBudget(args);
         UpdateContextBudget($"AgentLoop.{toolName}", promptChars, inputText.Length, output.Length);

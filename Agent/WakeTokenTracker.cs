@@ -1,3 +1,4 @@
+using Kestrel.Config;
 using Kestrel.Telemetry;
 using Microsoft.Extensions.AI;
 
@@ -14,12 +15,24 @@ public readonly record struct WakeTokenSnapshot(
     long WakeTotalTokens,
     bool HasProviderUsage);
 
+public readonly record struct TokenBudgetStatus(
+    int MaxContextTokens,
+    int MaxWakeTokens,
+    bool IsDrowsy,
+    bool IsLockdown,
+    string State,
+    string TriggerDetail);
+
 /// <summary>
 /// Tracks live LLM token usage and prompt context growth across a single awake episode,
-/// emitting telemetry on every LLM call and resetting cleanly to zero when the agent sleeps.
+/// evaluates drowsy/nap-time thresholds from [llm] config, emits telemetry on every LLM call,
+/// and resets cleanly to zero when the agent sleeps.
 /// </summary>
 public sealed class WakeTokenTracker
 {
+    public const double DrowsyThresholdRatio = 0.80;
+
+    private readonly LoadedConfig _config;
     private readonly ITelemetryBus _bus;
     private readonly object _gate = new();
 
@@ -32,9 +45,12 @@ public sealed class WakeTokenTracker
     private long _wakeOutputTokens;
     private long _wakeTotalTokens;
     private bool _hasProviderUsage;
+    private bool _napLockLatched;
+    private string _napLockDetail = string.Empty;
 
-    public WakeTokenTracker(ITelemetryBus bus)
+    public WakeTokenTracker(LoadedConfig config, ITelemetryBus bus)
     {
+        _config = config;
         _bus = bus;
     }
 
@@ -51,6 +67,8 @@ public sealed class WakeTokenTracker
             _wakeOutputTokens = 0;
             _wakeTotalTokens = 0;
             _hasProviderUsage = false;
+            _napLockLatched = false;
+            _napLockDetail = string.Empty;
         }
 
         EmitReset(episode, phase);
@@ -70,6 +88,8 @@ public sealed class WakeTokenTracker
             _wakeOutputTokens = 0;
             _wakeTotalTokens = 0;
             _hasProviderUsage = false;
+            _napLockLatched = false;
+            _napLockDetail = string.Empty;
         }
 
         EmitReset(episode, phase);
@@ -117,10 +137,15 @@ public sealed class WakeTokenTracker
             snapshot = CreateSnapshotLocked();
         }
 
+        var budget = EvaluateBudget(snapshot);
+
         _bus.Emit("AGENT_TOKEN_USAGE", new
         {
             reset = false,
             phase = "AWAKE",
+            budgetState = budget.State,
+            maxContextTokens = budget.MaxContextTokens,
+            maxWakeTokens = budget.MaxWakeTokens,
             episode = snapshot.Episode,
             step,
             source,
@@ -150,6 +175,71 @@ public sealed class WakeTokenTracker
         }
     }
 
+    public TokenBudgetStatus EvaluateBudget(WakeTokenSnapshot snapshot)
+    {
+        var maxCtx = Math.Max(0, _config.Options.Llm.MaxContextTokens);
+        var maxWake = Math.Max(0, _config.Options.Llm.MaxWakeTokens);
+
+        bool ctxLock = maxCtx > 0 && snapshot.LastContextInputTokens >= maxCtx;
+        bool wakeLock = maxWake > 0 && snapshot.WakeTotalTokens >= maxWake;
+
+        if (ctxLock || wakeLock)
+        {
+            var detail = BuildTriggerDetail(snapshot, maxCtx, maxWake, ctxHit: ctxLock, wakeHit: wakeLock);
+            lock (_gate)
+            {
+                if (!_napLockLatched)
+                {
+                    _napLockLatched = true;
+                    _napLockDetail = detail;
+                }
+            }
+            return new TokenBudgetStatus(maxCtx, maxWake, IsDrowsy: false, IsLockdown: true, State: "NAP_LOCK", TriggerDetail: detail);
+        }
+
+        lock (_gate)
+        {
+            if (_napLockLatched)
+            {
+                return new TokenBudgetStatus(maxCtx, maxWake, IsDrowsy: false, IsLockdown: true, State: "NAP_LOCK", TriggerDetail: _napLockDetail);
+            }
+        }
+
+        double ctxRatio = maxCtx > 0 ? (double)snapshot.LastContextInputTokens / maxCtx : 0.0;
+        double wakeRatio = maxWake > 0 ? (double)snapshot.WakeTotalTokens / maxWake : 0.0;
+        bool ctxDrowsy = maxCtx > 0 && ctxRatio >= DrowsyThresholdRatio;
+        bool wakeDrowsy = maxWake > 0 && wakeRatio >= DrowsyThresholdRatio;
+
+        if (ctxDrowsy || wakeDrowsy)
+        {
+            var detail = BuildTriggerDetail(snapshot, maxCtx, maxWake, ctxHit: ctxDrowsy, wakeHit: wakeDrowsy);
+            return new TokenBudgetStatus(maxCtx, maxWake, IsDrowsy: true, IsLockdown: false, State: "DROWSY", TriggerDetail: detail);
+        }
+
+        return new TokenBudgetStatus(maxCtx, maxWake, IsDrowsy: false, IsLockdown: false, State: "OK", TriggerDetail: string.Empty);
+    }
+
+    private static string BuildTriggerDetail(
+        WakeTokenSnapshot snap,
+        int maxCtx,
+        int maxWake,
+        bool ctxHit,
+        bool wakeHit)
+    {
+        var parts = new List<string>(2);
+        if (ctxHit && maxCtx > 0)
+        {
+            var pct = (int)Math.Round(100.0 * snap.LastContextInputTokens / maxCtx);
+            parts.Add($"CTX {snap.LastContextInputTokens:N0} / {maxCtx:N0} ({pct}%)");
+        }
+        if (wakeHit && maxWake > 0)
+        {
+            var pct = (int)Math.Round(100.0 * snap.WakeTotalTokens / maxWake);
+            parts.Add($"WAKE {snap.WakeTotalTokens:N0} / {maxWake:N0} ({pct}%)");
+        }
+        return string.Join(" | ", parts);
+    }
+
     private WakeTokenSnapshot CreateSnapshotLocked() => new(
         _episode,
         _turns,
@@ -163,10 +253,16 @@ public sealed class WakeTokenTracker
 
     private void EmitReset(int episode, string phase)
     {
+        var maxCtx = Math.Max(0, _config.Options.Llm.MaxContextTokens);
+        var maxWake = Math.Max(0, _config.Options.Llm.MaxWakeTokens);
+
         _bus.Emit("AGENT_TOKEN_USAGE", new
         {
             reset = true,
             phase,
+            budgetState = "OK",
+            maxContextTokens = maxCtx,
+            maxWakeTokens = maxWake,
             episode,
             step = (int?)null,
             source = "WakeTokenTracker",

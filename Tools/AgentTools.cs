@@ -32,10 +32,25 @@ public sealed partial class AgentTools
     private readonly WakeTokenTracker _tokens;
     private readonly ITelemetryBus _bus;
 
+    private static readonly HashSet<string> WrapUpAllowedToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(WriteFile),
+        nameof(EditFile),
+        nameof(SetState),
+        nameof(WriteJournalEntry),
+        nameof(Comment),
+        nameof(RenderDocument),
+        nameof(SendEmail),
+        nameof(EnterSleep)
+    };
+
     private readonly List<AITool> _tools;
+    private readonly List<AITool> _wrapUpTools;
     private readonly Dictionary<string, AIFunction> _byName = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<AITool> All => _tools;
+    public IReadOnlyList<AITool> WrapUpOnly => _wrapUpTools;
+    public bool IsAllowedDuringWrapUp(string toolName) => WrapUpAllowedToolNames.Contains(toolName);
 
     public AgentTools(
         LoadedConfig config,
@@ -100,6 +115,10 @@ public sealed partial class AgentTools
         ];
 
         _tools.AddRange(_mcp.Tools);
+
+        _wrapUpTools = _tools
+            .Where(t => t is AIFunction fn && WrapUpAllowedToolNames.Contains(fn.Name))
+            .ToList();
 
         foreach (var tool in _tools)
         {

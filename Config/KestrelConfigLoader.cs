@@ -122,7 +122,10 @@ public static class KestrelConfigLoader
                 ApiKey = GetString(llmTable, "api_key", "apikey") ?? fallbackFromMainConfig.ApiKey,
                 ApiKeyEnv = GetString(llmTable, "api_key_env", "apikey_env") ?? fallbackFromMainConfig.ApiKeyEnv,
                 Temperature = GetDouble(llmTable, "temperature") ?? fallbackFromMainConfig.Temperature,
-                MaxContextMessages = GetInt(llmTable, "max_context_messages") ?? fallbackFromMainConfig.MaxContextMessages
+                MaxContextMessages = GetInt(llmTable, "max_context_messages") ?? fallbackFromMainConfig.MaxContextMessages,
+                MaxContextTokens = GetInt(llmTable, "max_context_tokens") ?? fallbackFromMainConfig.MaxContextTokens,
+                MaxWakeTokens = GetInt(llmTable, "max_wake_tokens") ?? fallbackFromMainConfig.MaxWakeTokens,
+                WrapUpSteps = GetInt(llmTable, "wrap_up_steps") ?? fallbackFromMainConfig.WrapUpSteps
             };
 
             var normalized = NormalizeLlm(parsed, defaults);
@@ -219,6 +222,9 @@ public static class KestrelConfigLoader
         llm.ApiKeyEnv = string.IsNullOrWhiteSpace(llm.ApiKeyEnv) ? defaults.ApiKeyEnv : llm.ApiKeyEnv.Trim();
         llm.Temperature = llm.Temperature < 0 ? defaults.Temperature : llm.Temperature;
         llm.MaxContextMessages = llm.MaxContextMessages <= 0 ? defaults.MaxContextMessages : llm.MaxContextMessages;
+        llm.MaxContextTokens = Math.Max(0, llm.MaxContextTokens);
+        llm.MaxWakeTokens = Math.Max(0, llm.MaxWakeTokens);
+        llm.WrapUpSteps = llm.WrapUpSteps <= 0 ? defaults.WrapUpSteps : Math.Clamp(llm.WrapUpSteps, 1, 20);
         return llm;
     }
 
@@ -255,7 +261,10 @@ public static class KestrelConfigLoader
         ApiKey = "REPLACE_WITH_YOUR_API_KEY",
         ApiKeyEnv = "KESTREL_LLM_KEY",
         Temperature = 0.2,
-        MaxContextMessages = 40
+        MaxContextMessages = 40,
+        MaxContextTokens = 45_000,
+        MaxWakeTokens = 300_000,
+        WrapUpSteps = 5
     };
 
     private sealed class LlmCredentialsDocument

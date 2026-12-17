@@ -41,7 +41,10 @@ public sealed partial class AgentTools
                 callsign = _config.Options.System.Callsign,
                 provider = _config.Options.Llm.Provider,
                 model = _config.Options.Llm.Model,
-                maxContextMessages = _config.Options.Llm.MaxContextMessages
+                maxContextMessages = _config.Options.Llm.MaxContextMessages,
+                maxContextTokens = _config.Options.Llm.MaxContextTokens,
+                maxWakeTokens = _config.Options.Llm.MaxWakeTokens,
+                wrapUpSteps = _config.Options.Llm.WrapUpSteps
             },
             time = new
             {

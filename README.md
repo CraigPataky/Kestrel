@@ -69,6 +69,7 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 - **Agent-Controlled Chrono (`SleepController`):** Synchronous timed sleep via `EnterSleep(durationMinutes, wakeObjective)` plus incoming-mail and operator early-wake overrides.
 - **PDF-to-Skill Distillation (`skills/`):** Combining PDF text/diagram inspection with sandbox file tools so an agent can study an Arduino or instrument datasheet PDF, author a reusable runbook under `skills/`, and retire the raw PDF.
 - **Local `stdio` MCP Client (`McpToolManager` / `ModelContextProtocol.Core`):** Connects to external CLI MCP servers configured in `system/mcp.json` and exposes their tools to the agent; note that third-party MCP servers run outside Kestrel's security boundary and cannot be guaranteed by the harness.
+- **Enforced Token Limit Per Wake:** When token usage during a given wake period exceeds a set limit, lock down all tools except for file writing, journaling, and state saving and inject a prompt so the LLM is compelled to record its state before ending the wake cycle.
 
 ---
 
@@ -90,7 +91,6 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
-- **Enforced Token Limit Per Wake:** When token usage during a given wake period exceeds a set limit, lock down all tools except for file writing, journaling, and state saving and inject a prompt so the LLM is compelled to record its state before ending the wake cycle.
 
 ---
 

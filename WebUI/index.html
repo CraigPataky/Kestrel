@@ -381,11 +381,15 @@
   function updateTokenHud(payload) {
     if (!tokenReadoutEl || !tokenHudEl) return;
 
+    const maxCtx = Number(payload.maxContextTokens || 0);
+    const maxWake = Number(payload.maxWakeTokens || 0);
+
     if (payload.reset) {
       const phase = payload.phase || 'RESET';
+      const capHint = maxCtx > 0 ? `0/${formatTokens(maxCtx)}` : '0';
       tokenReadoutEl.textContent = phase === 'SLEEP'
         ? '0 (SLEEP)'
-        : 'CTX 0 | WAKE 0 (0 IN / 0 OUT)';
+        : `CTX ${capHint} | WAKE 0 (0 IN / 0 OUT)`;
       tokenReadoutEl.className = 'token-val muted';
       tokenHudEl.title = `Per-wake LLM token usage reset to 0 (${phase})`;
       return;
@@ -396,19 +400,24 @@
     const wakeTotal = Number(payload.wakeTotalTokens || 0);
     const wakeIn = Number(payload.wakeInputTokens || 0);
     const wakeOut = Number(payload.wakeOutputTokens || 0);
-    const peakSuffix = peak > ctx ? ` (PK ${formatTokens(peak)})` : '';
+    const state = payload.budgetState || 'OK';
+
+    const ctxPart = maxCtx > 0 ? `${formatTokens(ctx)}/${formatTokens(maxCtx)}` : formatTokens(ctx);
+    const wakePart = maxWake > 0 ? `${formatTokens(wakeTotal)}/${formatTokens(maxWake)}` : formatTokens(wakeTotal);
+    const stateBadge = state === 'NAP_LOCK' ? ' [NAP LOCK]' : (state === 'DROWSY' ? ' [DROWSY]' : '');
 
     tokenReadoutEl.textContent =
-      `CTX ${formatTokens(ctx)}${peakSuffix} | WAKE ${formatTokens(wakeTotal)} (${formatTokens(wakeIn)} IN / ${formatTokens(wakeOut)} OUT)`;
+      `CTX ${ctxPart} | WAKE ${wakePart} (${formatTokens(wakeIn)} IN / ${formatTokens(wakeOut)} OUT)${stateBadge}`;
 
-    if (ctx >= 128000) tokenReadoutEl.className = 'token-val high';
-    else if (ctx >= 48000) tokenReadoutEl.className = 'token-val warn';
+    if (state === 'NAP_LOCK') tokenReadoutEl.className = 'token-val high';
+    else if (state === 'DROWSY') tokenReadoutEl.className = 'token-val warn';
     else tokenReadoutEl.className = 'token-val';
 
+    const limitsNote = `Limits: CTX=${maxCtx > 0 ? maxCtx.toLocaleString() : 'off'}, WAKE=${maxWake > 0 ? maxWake.toLocaleString() : 'off'}`;
     tokenHudEl.title =
-      `Episode #${payload.episode ?? 0} | Turns: ${payload.turns ?? 0} | Vision/Sub: ${payload.subCalls ?? 0} | ` +
+      `Episode #${payload.episode ?? 0} | State: ${state} | Turns: ${payload.turns ?? 0} | Vision/Sub: ${payload.subCalls ?? 0} | ` +
       `Exact: CTX=${ctx.toLocaleString()} (Peak=${peak.toLocaleString()}), WAKE=${wakeTotal.toLocaleString()} ` +
-      `(IN=${wakeIn.toLocaleString()}, OUT=${wakeOut.toLocaleString()})`;
+      `(IN=${wakeIn.toLocaleString()}, OUT=${wakeOut.toLocaleString()}) | ${limitsNote}`;
   }
 
   const mailTelemetry = {
@@ -534,6 +543,14 @@
           `<span class="ts">[${now}]</span> <span class="tag-tx">TOKENS</span> <b>${escapeHtml(payload.source)}${stepTag}</b>` +
           `<span class="trace-block">turn=+${turnTotal.toLocaleString()} (in=${turnIn.toLocaleString()} out=${turnOut.toLocaleString()}) | ctx=${ctx.toLocaleString()} (peak=${peak.toLocaleString()}) | wake=${wakeTotal.toLocaleString()}</span>`);
       }
+    }
+    if (type === 'AGENT_TOKEN_BUDGET_ALERT') {
+      const level = payload.level || 'ALERT';
+      const tagClass = level === 'DROWSY' ? 'tag-tx' : 'tag-alert';
+      const extra = payload.wrapUpSteps ? ` | wrap-up turns=${payload.wrapUpSteps}` : '';
+      appendRow('tool-feed',
+        `<span class="ts">[${now}]</span> <span class="${tagClass}">NAP TIME: ${escapeHtml(level)}</span>` +
+        `<span class="trace-block">${escapeHtml(payload.reason)}${extra}</span>`);
     }
     if (type === 'AGENT_PLANNER_STATUS') {
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PLANNER</span><span class="trace-block">${JSON.stringify(payload)}</span>`);

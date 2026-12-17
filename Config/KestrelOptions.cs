@@ -26,6 +26,9 @@ public sealed class LlmOptions
     public string ApiKeyEnv { get; set; } = "KESTREL_LLM_KEY";
     public double Temperature { get; set; } = 0.2;
     public int MaxContextMessages { get; set; } = 40;
+    public int MaxContextTokens { get; set; } = 45_000;
+    public int MaxWakeTokens { get; set; } = 300_000;
+    public int WrapUpSteps { get; set; } = 5;
 }
 
 public sealed class ChronoOptions
