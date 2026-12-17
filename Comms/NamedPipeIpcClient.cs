@@ -12,6 +12,12 @@ public sealed record PipeTransactionResult(
     string? Error,
     long ElapsedMs);
 
+public sealed record PipeBinaryTransactionResult(
+    bool Success,
+    byte[] ResponseBytes,
+    string? Error,
+    long ElapsedMs);
+
 /// <summary>
 /// Synchronous, transactional Win32 Named Pipe IPC client (local host ".", Message mode, UTF-8 without BOM).
 /// Sends one string request and reads one complete Win32 message response per transaction.
@@ -21,6 +27,7 @@ public sealed class NamedPipeIpcClient
     public const int DefaultConnectTimeoutMs = 3_000;
     public const int DefaultReadTimeoutMs = 5_000;
     public const int DefaultMaxResponseBytes = 1024 * 1024; // 1 MiB
+    public const int MaxFileResponseBytes = 16 * 1024 * 1024; // 16 MiB
     public const int MaxPipeNameLength = 128;
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -31,7 +38,7 @@ public sealed class NamedPipeIpcClient
         _bus = bus;
     }
 
-    public string Transact(
+    public byte[] TransactBytes(
         string pipeName,
         string request,
         int connectTimeoutMs = DefaultConnectTimeoutMs,
@@ -44,7 +51,7 @@ public sealed class NamedPipeIpcClient
 
         var safeConnectTimeoutMs = Math.Clamp(connectTimeoutMs, 100, 60_000);
         var safeReadTimeoutMs = Math.Clamp(readTimeoutMs, 100, 120_000);
-        var safeMaxBytes = Math.Clamp(maxResponseBytes, 1024, 16 * 1024 * 1024);
+        var safeMaxBytes = Math.Clamp(maxResponseBytes, 1024, MaxFileResponseBytes);
 
         var sw = Stopwatch.StartNew();
 
@@ -87,7 +94,7 @@ public sealed class NamedPipeIpcClient
                 pipe.FlushAsync(ioCts.Token).GetAwaiter().GetResult();
 
                 using var ms = new MemoryStream();
-                var buffer = new byte[4096];
+                var buffer = new byte[16 * 1024];
 
                 do
                 {
@@ -108,19 +115,19 @@ public sealed class NamedPipeIpcClient
                 }
                 while (!pipe.IsMessageComplete);
 
-                var response = Utf8NoBom.GetString(ms.ToArray());
+                var responseBytes = ms.ToArray();
                 sw.Stop();
 
                 _bus?.Emit("IPC_PIPE_TX", new
                 {
                     pipe = validPipeName,
                     requestChars = request.Length,
-                    responseChars = response.Length,
+                    responseBytes = responseBytes.Length,
                     elapsedMs = sw.ElapsedMilliseconds,
                     success = true
                 });
 
-                return response;
+                return responseBytes;
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && ioCts.IsCancellationRequested)
             {
@@ -139,6 +146,53 @@ public sealed class NamedPipeIpcClient
                 error = ex.Message
             });
             throw;
+        }
+    }
+
+    public string Transact(
+        string pipeName,
+        string request,
+        int connectTimeoutMs = DefaultConnectTimeoutMs,
+        int readTimeoutMs = DefaultReadTimeoutMs,
+        int maxResponseBytes = DefaultMaxResponseBytes,
+        CancellationToken cancellationToken = default)
+    {
+        var responseBytes = TransactBytes(
+            pipeName,
+            request,
+            connectTimeoutMs,
+            readTimeoutMs,
+            maxResponseBytes,
+            cancellationToken);
+
+        return Utf8NoBom.GetString(responseBytes);
+    }
+
+    public PipeBinaryTransactionResult TryTransactBytes(
+        string pipeName,
+        string request,
+        int connectTimeoutMs = DefaultConnectTimeoutMs,
+        int readTimeoutMs = DefaultReadTimeoutMs,
+        int maxResponseBytes = DefaultMaxResponseBytes,
+        CancellationToken cancellationToken = default)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var responseBytes = TransactBytes(
+                pipeName,
+                request,
+                connectTimeoutMs,
+                readTimeoutMs,
+                maxResponseBytes,
+                cancellationToken);
+            sw.Stop();
+            return new PipeBinaryTransactionResult(true, responseBytes, null, sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return new PipeBinaryTransactionResult(false, Array.Empty<byte>(), ex.Message, sw.ElapsedMilliseconds);
         }
     }
 

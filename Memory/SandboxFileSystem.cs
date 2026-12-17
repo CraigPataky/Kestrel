@@ -11,6 +11,7 @@ public sealed class SandboxFileSystem
     public const string LlmCredentialsRelativePath = "system/llmcredentials.toml";
     public const string MailCredentialsRelativePath = "system/mail_credentials.toml";
     public const string McpConfigRelativePath = "system/mcp.json";
+    public const string HelpersConfigRelativePath = "system/helpers.toml";
 
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -352,7 +353,8 @@ public sealed class SandboxFileSystem
         return normalizedRel.Equals(KestrelConfigRelativePath, StringComparison.OrdinalIgnoreCase) ||
                normalizedRel.Equals(LlmCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
                normalizedRel.Equals(MailCredentialsRelativePath, StringComparison.OrdinalIgnoreCase) ||
-               normalizedRel.Equals(McpConfigRelativePath, StringComparison.OrdinalIgnoreCase);
+               normalizedRel.Equals(McpConfigRelativePath, StringComparison.OrdinalIgnoreCase) ||
+               normalizedRel.Equals(HelpersConfigRelativePath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int CountOccurrences(string text, string pattern)

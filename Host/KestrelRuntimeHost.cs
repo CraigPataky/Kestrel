@@ -56,6 +56,7 @@ public sealed class KestrelRuntimeHost : IDisposable
 
         _bus.Emit("TX_ARM_STATE", new { armed = _serial.TxArmed });
 
+        HelperProcessLauncher.LaunchConfiguredHelpers(_config.SandboxRootPath, _bus);
         _optics.Start();
         _loop.Initialize();
     }
