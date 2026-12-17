@@ -29,6 +29,7 @@ public sealed partial class AgentTools
     private readonly SerialNodeManager _serial;
     private readonly McpToolManager _mcp;
     private readonly PlannerClientFactory _plannerFactory;
+    private readonly WakeTokenTracker _tokens;
     private readonly ITelemetryBus _bus;
 
     private readonly List<AITool> _tools;
@@ -48,6 +49,7 @@ public sealed partial class AgentTools
         SerialNodeManager serial,
         McpToolManager mcp,
         PlannerClientFactory plannerFactory,
+        WakeTokenTracker tokens,
         ITelemetryBus bus)
     {
         _config = config;
@@ -61,6 +63,7 @@ public sealed partial class AgentTools
         _serial = serial;
         _mcp = mcp;
         _plannerFactory = plannerFactory;
+        _tokens = tokens;
         _bus = bus;
 
         _tools =

@@ -79,6 +79,7 @@ public sealed partial class AgentTools
         ];
 
         var response = client.GetResponseAsync(messages, cancellationToken: cancellationToken).GetAwaiter().GetResult();
+        _tokens.Record("InspectImage", response.Usage, isMainContext: false);
         var description = response.Text?.Trim();
         if (string.IsNullOrWhiteSpace(description))
             return "ERR_VISION_EMPTY_RESPONSE";

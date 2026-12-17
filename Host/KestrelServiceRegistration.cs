@@ -41,6 +41,7 @@ public static class KestrelServiceRegistration
         services.AddSingleton<AgentTools>();
 
         // Agent loop & orchestration
+        services.AddSingleton<WakeTokenTracker>();
         services.AddSingleton<PlannerClientFactory>();
         services.AddSingleton<AgentLoopEngine>();
         services.AddSingleton<KestrelRuntimeHost>();

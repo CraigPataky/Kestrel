@@ -1,11 +1,9 @@
-﻿using Microsoft.Extensions.AI;
-using Microsoft.VisualBasic;
-using SkiaSharp;
 using System.ComponentModel;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using System.Windows.Media;
+using Microsoft.Extensions.AI;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using UglyToad.PdfPig.Outline;
@@ -271,6 +269,7 @@ public sealed partial class AgentTools
         ];
 
         var response = client.GetResponseAsync(messages, cancellationToken: cancellationToken).GetAwaiter().GetResult();
+        _tokens.Record("InspectPdfPage", response.Usage, isMainContext: false);
         var description = response.Text?.Trim();
         return string.IsNullOrWhiteSpace(description)
             ? "ERR_VISION_EMPTY_RESPONSE"

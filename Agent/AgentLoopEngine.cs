@@ -31,6 +31,7 @@ public sealed class AgentLoopEngine : IDisposable
     private readonly SleepController _chrono;
     private readonly AgentTools _tools;
     private readonly PlannerClientFactory _plannerFactory;
+    private readonly WakeTokenTracker _tokens;
     private readonly ITelemetryBus _bus;
     private readonly object _gate = new();
     private readonly Dictionary<string, ToolContextStats> _contextByTool = new(StringComparer.OrdinalIgnoreCase);
@@ -50,6 +51,7 @@ public sealed class AgentLoopEngine : IDisposable
         SleepController chrono,
         AgentTools tools,
         PlannerClientFactory plannerFactory,
+        WakeTokenTracker tokens,
         ITelemetryBus bus)
     {
         _config = config;
@@ -58,6 +60,7 @@ public sealed class AgentLoopEngine : IDisposable
         _chrono = chrono;
         _tools = tools;
         _plannerFactory = plannerFactory;
+        _tokens = tokens;
         _bus = bus;
     }
 
@@ -186,9 +189,10 @@ public sealed class AgentLoopEngine : IDisposable
                 });
 
                 var episodeResult = RunAwakeEpisode(cycleId, episode, currentObjective, wakeSnapshot, maxSteps, token);
+                var episodeTokens = _tokens.GetSnapshot();
                 lastResult = episodeResult.LastResult;
                 stopReason = episodeResult.Reason;
-                PersistEpisodeSummary(episode, currentObjective, episodeResult);
+                PersistEpisodeSummary(episode, currentObjective, episodeResult, episodeTokens);
 
                 if (!_keepGoing || token.IsCancellationRequested || episodeResult.FatalLlmError)
                 {
@@ -200,6 +204,8 @@ public sealed class AgentLoopEngine : IDisposable
                 var nextObjective = string.IsNullOrWhiteSpace(episodeResult.NextObjective)
                     ? "Continue autonomous observation and maintenance."
                     : episodeResult.NextObjective;
+
+                _tokens.ResetForSleep("SLEEP");
 
                 _bus.Emit("AGENT_LOOP_STATE", new
                 {
@@ -233,6 +239,8 @@ public sealed class AgentLoopEngine : IDisposable
         }
         finally
         {
+            _tokens.ResetForSleep("STOPPED");
+
             lock (_gate)
             {
                 IsRunning = false;
@@ -264,6 +272,7 @@ public sealed class AgentLoopEngine : IDisposable
             return new AwakeEpisodeResult(null, "LLM_UNAVAILABLE", objective, null, FatalLlmError: true);
 
         _tools.ResetSleepRequest();
+        _tokens.ResetForWake(episode);
 
         var chatOptions = new ChatOptions
         {
@@ -303,7 +312,14 @@ public sealed class AgentLoopEngine : IDisposable
             try
             {
                 response = _plannerClient.GetResponseAsync(messages, chatOptions, token).GetAwaiter().GetResult();
-                ToolTrace.Result(_bus, "AgentLoop.Planner", plannerCall, new { text = Clip(response.Text), messageCount = response.Messages.Count });
+                var tokenSnap = _tokens.Record("AgentLoop.Planner", response.Usage, isMainContext: true, step: step);
+                ToolTrace.Result(_bus, "AgentLoop.Planner", plannerCall, new
+                {
+                    text = Clip(response.Text),
+                    messageCount = response.Messages.Count,
+                    contextInputTokens = tokenSnap.LastContextInputTokens,
+                    wakeTotalTokens = tokenSnap.WakeTotalTokens
+                });
             }
             catch (OperationCanceledException)
             {
@@ -476,7 +492,11 @@ public sealed class AgentLoopEngine : IDisposable
             Clip(stateJson, 2000) ?? "{}");
     }
 
-    private void PersistEpisodeSummary(int episode, string objective, AwakeEpisodeResult result)
+    private void PersistEpisodeSummary(
+        int episode,
+        string objective,
+        AwakeEpisodeResult result,
+        WakeTokenSnapshot tokens)
     {
         var summary = new
         {
@@ -486,12 +506,24 @@ public sealed class AgentLoopEngine : IDisposable
             last = Clip(result.LastResult),
             requestedSleepMinutes = result.RequestedSleepMinutes,
             nextObjective = result.NextObjective,
+            tokens = new
+            {
+                turns = tokens.Turns,
+                subCalls = tokens.SubCalls,
+                lastContextInput = tokens.LastContextInputTokens,
+                peakContextInput = tokens.PeakContextInputTokens,
+                wakeInput = tokens.WakeInputTokens,
+                wakeOutput = tokens.WakeOutputTokens,
+                wakeTotal = tokens.WakeTotalTokens
+            },
             utc = DateTimeOffset.UtcNow.ToString("O")
         };
 
         _memory.SetState("last_episode_summary", JsonSerializer.Serialize(summary));
         _memory.WriteJournalEntry(
-            $"[LOOP] Episode {episode} ended ({result.Reason}). Sleep={result.RequestedSleepMinutes?.ToString("F2") ?? "none"}m. Next: {result.NextObjective}");
+            $"[LOOP] Episode {episode} ended ({result.Reason}). Sleep={result.RequestedSleepMinutes?.ToString("F2") ?? "none"}m. " +
+            $"Tokens: wake={tokens.WakeTotalTokens:N0} (in={tokens.WakeInputTokens:N0}, out={tokens.WakeOutputTokens:N0}, peakCtx={tokens.PeakContextInputTokens:N0}). " +
+            $"Next: {result.NextObjective}");
     }
 
     private static (string? Last, int SameCount) UpdateProgress(string output, string? lastResult, int sameCount)

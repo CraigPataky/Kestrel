@@ -80,6 +80,21 @@
     letter-spacing: 2px;
   }
   .estop-btn:hover { background: #FF2A1A; color: #FFF; }
+  .token-hud {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 10px;
+    border-left: 1px solid var(--border-hairline);
+    border-right: 1px solid var(--border-hairline);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .token-label { color: var(--amber); font-weight: bold; letter-spacing: 1px; }
+  .token-val { color: var(--text-main); font-weight: bold; }
+  .token-val.muted { color: var(--text-muted); font-weight: normal; }
+  .token-val.warn { color: var(--amber); }
+  .token-val.high { color: var(--red-alert); }
   /* Main Monolithic 3-Column Slab Grid */
   main {
     display: grid;
@@ -227,6 +242,10 @@
       ACTUATOR TX GATE: <span id="tx-state" style="color: var(--text-muted); font-weight: bold;">SAFE (READ-ONLY)</span>
       <button id="arm-btn" onclick="toggleArm()" style="margin-left: 10px;">ARM SERIAL TX</button>
     </div>
+    <div id="token-hud" class="token-hud" title="Per-wake LLM token usage (resets to 0 on sleep)">
+      <span class="token-label">WAKE TOKENS:</span>
+      <span id="token-readout" class="token-val muted">CTX 0 | WAKE 0 (0 IN / 0 OUT)</span>
+    </div>
     <button class="estop-btn" onclick="triggerEstop()">[ESC] HARDWARE E-STOP</button>
   </div>
 
@@ -349,6 +368,48 @@
   const footSandboxEl = document.getElementById('foot-sandbox');
   const footMailPollEl = document.getElementById('foot-mail-poll');
   const footClockEl = document.getElementById('foot-clock');
+  const tokenHudEl = document.getElementById('token-hud');
+  const tokenReadoutEl = document.getElementById('token-readout');
+
+  function formatTokens(n) {
+    const val = Number(n || 0);
+    if (val >= 1000000) return `${(val / 1000000).toFixed(2)}M`;
+    if (val >= 1000) return `${(val / 1000).toFixed(1)}k`;
+    return String(val);
+  }
+
+  function updateTokenHud(payload) {
+    if (!tokenReadoutEl || !tokenHudEl) return;
+
+    if (payload.reset) {
+      const phase = payload.phase || 'RESET';
+      tokenReadoutEl.textContent = phase === 'SLEEP'
+        ? '0 (SLEEP)'
+        : 'CTX 0 | WAKE 0 (0 IN / 0 OUT)';
+      tokenReadoutEl.className = 'token-val muted';
+      tokenHudEl.title = `Per-wake LLM token usage reset to 0 (${phase})`;
+      return;
+    }
+
+    const ctx = Number(payload.contextInputTokens || 0);
+    const peak = Number(payload.peakContextInputTokens || 0);
+    const wakeTotal = Number(payload.wakeTotalTokens || 0);
+    const wakeIn = Number(payload.wakeInputTokens || 0);
+    const wakeOut = Number(payload.wakeOutputTokens || 0);
+    const peakSuffix = peak > ctx ? ` (PK ${formatTokens(peak)})` : '';
+
+    tokenReadoutEl.textContent =
+      `CTX ${formatTokens(ctx)}${peakSuffix} | WAKE ${formatTokens(wakeTotal)} (${formatTokens(wakeIn)} IN / ${formatTokens(wakeOut)} OUT)`;
+
+    if (ctx >= 128000) tokenReadoutEl.className = 'token-val high';
+    else if (ctx >= 48000) tokenReadoutEl.className = 'token-val warn';
+    else tokenReadoutEl.className = 'token-val';
+
+    tokenHudEl.title =
+      `Episode #${payload.episode ?? 0} | Turns: ${payload.turns ?? 0} | Vision/Sub: ${payload.subCalls ?? 0} | ` +
+      `Exact: CTX=${ctx.toLocaleString()} (Peak=${peak.toLocaleString()}), WAKE=${wakeTotal.toLocaleString()} ` +
+      `(IN=${wakeIn.toLocaleString()}, OUT=${wakeOut.toLocaleString()})`;
+  }
 
   const mailTelemetry = {
     enabled: false,
@@ -458,6 +519,21 @@
     }
     if (type === 'AGENT_CONTEXT_BUDGET') {
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONTEXT</span> <b>${payload.tool}</b><span class="trace-block">invocations=${payload.invocations} prompt=${payload.promptChars} in=${payload.inputChars} out=${payload.outputChars} total=${payload.totalChars}</span>`);
+    }
+    if (type === 'AGENT_TOKEN_USAGE') {
+      updateTokenHud(payload);
+      if (!payload.reset) {
+        const turnIn = Number(payload.turnInputTokens || 0);
+        const turnOut = Number(payload.turnOutputTokens || 0);
+        const turnTotal = Number(payload.turnTotalTokens || 0);
+        const ctx = Number(payload.contextInputTokens || 0);
+        const peak = Number(payload.peakContextInputTokens || 0);
+        const wakeTotal = Number(payload.wakeTotalTokens || 0);
+        const stepTag = payload.step ? ` #${payload.step}` : '';
+        appendRow('tool-feed',
+          `<span class="ts">[${now}]</span> <span class="tag-tx">TOKENS</span> <b>${escapeHtml(payload.source)}${stepTag}</b>` +
+          `<span class="trace-block">turn=+${turnTotal.toLocaleString()} (in=${turnIn.toLocaleString()} out=${turnOut.toLocaleString()}) | ctx=${ctx.toLocaleString()} (peak=${peak.toLocaleString()}) | wake=${wakeTotal.toLocaleString()}</span>`);
+      }
     }
     if (type === 'AGENT_PLANNER_STATUS') {
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PLANNER</span><span class="trace-block">${JSON.stringify(payload)}</span>`);
