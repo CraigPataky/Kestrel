@@ -35,7 +35,7 @@ Fallback LLM configuration. Any key present in `system/llmcredentials.toml` over
 | `temperature` | float | `0.2` | Sampling temperature. Negative values fall back to `0.2`. |
 | `max_context_messages` | int | `40` | Maximum message count kept in the active wake conversation before oldest tool turns are trimmed. Values `<= 0` reset to `40` (runtime minimum floor is `8`). |
 | `max_context_tokens` | int | `45000` | Per-turn prompt context bloat cap (`CTX`). At **80%** Kestrel sends a `[DROWSY]` soft nudge; at **100%** Kestrel locks read/explore tools (`[NAP LOCK]`) so only output/commit and sleep tools remain. Set to `0` to disable. |
-| `max_wake_tokens` | int | `300000` | Cumulative token spend cap across a single wake episode (planner turns + thinking tokens + `InspectImage` / `InspectPdfPage` vision sub-calls). Follows the same 80% drowsy / 100% lockdown policy and resets to `0` on sleep. Set to `0` to disable. |
+| `max_wake_tokens` | int | `300000` | Cumulative token spend cap across a single wake episode (planner turns + thinking tokens + `InspectImage` / `InspectPdfPage` / `MailSecurityFilter` sub-calls). Follows the same 80% drowsy / 100% lockdown policy and resets to `0` on sleep. Set to `0` to disable. |
 | `wrap_up_steps` | int | `5` | Number of grace turns granted after `[NAP LOCK]` engages to commit files/state/journal/email and call `EnterSleep` before Kestrel forces `TOKEN_LIMIT_SLEEP`. Clamped to `1..20` (`<= 0` resets to `5`). |
 
 > **Wrap-Up Allowed Tools During `[NAP LOCK]`:** `WriteFile`, `EditFile`, `SetState`, `WriteJournalEntry`, `Comment`, `RenderDocument`, `SendEmail`, and `EnterSleep`.
@@ -52,9 +52,10 @@ Fallback LLM configuration. Any key present in `system/llmcredentials.toml` over
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Master enable flag for serial port hardware support. |
 | `allow_tx` | bool | `false` | Initial serial transmit gate. Keep `false` so actuators start read-only until armed by the operator. |
-| `default_baud` | int | `115200` | Default baud rate for serial connections. |
-| `estop_command` | string | `"M112"` | Command broadcast to all open serial ports when `[ESC]` or the HUD Hardware E-STOP button is triggered. |
-| `auto_connect_ports` | string[] | `[]` | List of Windows COM ports (e.g. `["COM4"]`) to open automatically at startup. |
+| `default_baud` | int | `9600` | Default baud rate used when `SerialOpen` is called with `baudRate = 0`. |
+| `estop_command` | string | `"M112"` | Command broadcast (with CRLF) to all open serial ports when `[ESC]` or the HUD Hardware E-STOP button is triggered. |
+| `allowed_ports` | string[] | `[]` | Case-insensitive allowlist of COM ports (e.g. `["COM3", "COM4"]`) exposed to `SerialListPorts` and permitted by `SerialOpen`. Empty list allows any non-Bluetooth COM port. |
+| `auto_connect_ports` | string[] | `[]` | Legacy/reserved COM port list retained for compatibility with existing `kestrel.toml` files. |
 
 ### `[hardware.optics]`
 | Key | Type | Default | Description |
@@ -157,10 +158,16 @@ Per-sandbox POP3/SMTP credentials, sleep-polling cadence, and inbound/outbound s
 | `smtp_host` | string | `"smtp.example.com"` | SMTP server hostname or IP. |
 | `smtp_port` | int | `587` | SMTP port (`1..65535`). |
 | `smtp_use_ssl` | bool | `true` | `true` uses implicit SSL (`SslOnConnect`) on port `465` and `StartTls` on other ports; `false` disables TLS. |
-| `poll_interval_minutes` | float | `5.0` | How often Kestrel checks POP3 for waiting mail while sleeping (non-destructive; wakes agent with `MAIL_AVAILABLE`). Clamped to `0.25..1440.0`. |
-| `delete_from_server_on_fetch` | bool | `true` | When `true`, `FetchInbox` deletes popped messages from the POP3 server. |
+| `poll_interval_minutes` | float | `5.0` | How often Kestrel checks POP3 for waiting mail while sleeping (non-destructive; wakes agent with `MAIL_AVAILABLE` when `wake_on_mail = true`). Clamped to `0.25..1440.0`. |
+| `wake_on_mail` | bool | `true` | When `true`, Kestrel polls POP3 during sleep and wakes early if mail arrives. Set to `false` for public-facing or high-volume agents that should only check mail on their scheduled wake cadence. |
+| `delete_from_server_on_fetch` | bool | `true` | When `true`, `FetchInbox` deletes allowed messages from the POP3 server after fetching. |
 | `max_attachment_mb` | int | `25` | Maximum attachment size in megabytes for inbound/outbound email. Clamped to `1..100`. |
-| `trusted_source_addresses` | string[] | `["ANY_ADDRESS"]` | Allowed sender email addresses. Include `"ANY_ADDRESS"` to accept all senders, or list explicit addresses. **Untrusted incoming emails are deleted immediately from the POP3 server on fetch.** |
+| `spam_filter_enabled` | bool | `true` | Enables **Layer 1** deterministic inbound screening: hard-deletes emails with explicit SPF/DKIM/DMARC failures (`Authentication-Results`, `ARC-Authentication-Results`, `Received-SPF`) or upstream provider spam verdicts (`X-Spam-Flag`, `X-Spam-Status`, `X-Spam-Bar`, Microsoft antispam), strips hidden HTML/zero-width obfuscation, and skips dangerous executable attachment extensions. |
+| `reject_bulk_mail` | bool | `true` | Part of Layer 1 (`spam_filter_enabled`). Hard-deletes bulk/newsletter/automated messages carrying `Precedence: bulk|list|junk`, `List-Unsubscribe`, or `Auto-Submitted` (other than `no`). |
+| `llm_filter_enabled` | bool | `true` | Enables **Layer 2** isolated, zero-tool 1-shot LLM bouncer screening for **all** inbound mail (including trusted senders) before messages enter agent context or attachments are saved. Messages classified as `SPAM` or `MALICIOUS` (prompt injection, phishing, spoofing, credential harvesting) are hard-deleted from POP3 immediately. |
+| `fail_closed` | bool | `true` | Controls Layer 2 behavior when the LLM bouncer errors, times out (20s), or returns unparseable JSON. When `true`, delivery to the agent is blocked **and the message is left on POP3 for retry** rather than hard-deleted. When `false`, falls back to allowing the message through. |
+| `blocked_attachment_extensions` | string[] | `[".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".scr", ".hta", ".lnk", ".pif", ".com", ".reg", ".jar", ".iso", ".img"]` | Attachment file extensions skipped (not written to `inbox_attachments/`) even on allowed emails when `spam_filter_enabled = true`. |
+| `trusted_source_addresses` | string[] | `["ANY_ADDRESS"]` | Allowed sender email addresses. Include `"ANY_ADDRESS"` to accept all senders, or list explicit addresses. **Untrusted incoming emails are hard-deleted immediately from the POP3 server on fetch.** Trusted senders are still screened by Layer 1 + Layer 2. |
 | `allowed_destination_addresses` | string[] | `["ANY_ADDRESS"]` | Allowed outbound recipient addresses for `SendEmail`. Include `"ANY_ADDRESS"` to allow all recipients, or list explicit addresses. |
 
 ---

@@ -111,6 +111,14 @@ public sealed partial class AgentTools
             AIFunctionFactory.Create(FetchInbox),
             AIFunctionFactory.Create(SendEmail),
             AIFunctionFactory.Create(PipeTransact),
+            AIFunctionFactory.Create(SerialListPorts),
+            AIFunctionFactory.Create(SerialOpen),
+            AIFunctionFactory.Create(SerialClose),
+            AIFunctionFactory.Create(SerialWrite),
+            AIFunctionFactory.Create(SerialDelay),
+            AIFunctionFactory.Create(SerialRead),
+            AIFunctionFactory.Create(SerialFlush),
+            AIFunctionFactory.Create(SerialReset),
             AIFunctionFactory.Create(EnterSleep),
         ];
 

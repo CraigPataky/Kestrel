@@ -29,6 +29,7 @@ public static class KestrelServiceRegistration
         services.AddSingleton<SandboxFileSystem>();
         services.AddSingleton<AgentMemoryModule>();
         services.AddSingleton<AgentIdentityModule>();
+        services.AddSingleton<MailSecurityFilter>();
         services.AddSingleton<KestrelMailTools>();
         services.AddSingleton<DocumentRenderService>();
         services.AddSingleton<NamedPipeIpcClient>();

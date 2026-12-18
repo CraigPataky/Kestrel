@@ -91,7 +91,7 @@ Kestrel's architecture is designed to maximize an LLM's practical reasoning and 
 Kestrel is being built incrementally toward embodied hardware and lab automation:
 
 - **Controlled Hardware & Robotics I/O (`AgentTools.Serial`):** Exposing serial/Arduino read-write tools to the agent behind the operator-controlled TX arming gate, physical E-STOP, and `WakeOnSerial`.
-
+- **Aggressive Spam Filtering:** Apply rules and 1-shot LLM to filter against spam or malicious email.
 ---
 
 ## License

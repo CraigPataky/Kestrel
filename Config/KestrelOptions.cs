@@ -69,8 +69,9 @@ public sealed class SerialOptions
 {
     public bool Enabled { get; set; } = true;
     public bool AllowTx { get; set; } = false;
-    public int DefaultBaud { get; set; } = 115200;
+    public int DefaultBaud { get; set; } = 9600;
     public string EstopCommand { get; set; } = "M112";
+    public List<string> AllowedPorts { get; set; } = new();
     public List<string> AutoConnectPorts { get; set; } = new();
 }
 

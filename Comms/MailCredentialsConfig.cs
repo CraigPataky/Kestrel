@@ -29,15 +29,52 @@ public sealed class MailCredentialsSettings
     public int SmtpPort { get; set; } = 587;
     public bool SmtpUseSsl { get; set; } = true;
 
+    public static readonly string[] DefaultBlockedAttachmentExtensions =
+    [
+        ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
+        ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".scr",
+        ".hta", ".lnk", ".pif", ".com", ".reg", ".jar", ".iso", ".img"
+    ];
+
     public double PollIntervalMinutes { get; set; } = 5.0;
+    public bool WakeOnMail { get; set; } = true;
     public bool DeleteFromServerOnFetch { get; set; } = true;
     public int MaxAttachmentMb { get; set; } = 25;
+
+    public bool SpamFilterEnabled { get; set; } = true;
+    public bool RejectBulkMail { get; set; } = true;
+    public bool LlmFilterEnabled { get; set; } = true;
+    public bool FailClosed { get; set; } = true;
+    public List<string> BlockedAttachmentExtensions { get; set; } = [.. DefaultBlockedAttachmentExtensions];
 
     public List<string> TrustedSourceAddresses { get; set; } = [AnyAddressToken];
     public List<string> AllowedDestinationAddresses { get; set; } = [AnyAddressToken];
 
     public string EffectiveUsername =>
         string.IsNullOrWhiteSpace(Username) ? Email.Trim() : Username.Trim();
+
+    public bool IsBlockedAttachmentExtension(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || BlockedAttachmentExtensions.Count == 0)
+            return false;
+
+        var ext = System.IO.Path.GetExtension(fileName.Trim());
+        if (string.IsNullOrWhiteSpace(ext))
+            return false;
+
+        foreach (var raw in BlockedAttachmentExtensions)
+        {
+            var trimmed = raw?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+                continue;
+
+            var normalized = trimmed.StartsWith('.') ? trimmed : "." + trimmed;
+            if (ext.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 
     public bool HasAnyTrustedSource => ContainsAnyAddress(TrustedSourceAddresses);
     public bool HasAnyAllowedDestination => ContainsAnyAddress(AllowedDestinationAddresses);
@@ -267,8 +304,14 @@ public sealed class MailCredentialsStore
                     SmtpPort = GetInt(table, "smtp_port") ?? defaults.SmtpPort,
                     SmtpUseSsl = GetBool(table, "smtp_use_ssl") ?? defaults.SmtpUseSsl,
                     PollIntervalMinutes = Math.Clamp(GetDouble(table, "poll_interval_minutes") ?? defaults.PollIntervalMinutes, 0.25, 1440.0),
+                    WakeOnMail = GetBool(table, "wake_on_mail") ?? defaults.WakeOnMail,
                     DeleteFromServerOnFetch = GetBool(table, "delete_from_server_on_fetch") ?? defaults.DeleteFromServerOnFetch,
                     MaxAttachmentMb = Math.Clamp(GetInt(table, "max_attachment_mb") ?? defaults.MaxAttachmentMb, 1, 100),
+                    SpamFilterEnabled = GetBool(table, "spam_filter_enabled") ?? defaults.SpamFilterEnabled,
+                    RejectBulkMail = GetBool(table, "reject_bulk_mail") ?? defaults.RejectBulkMail,
+                    LlmFilterEnabled = GetBool(table, "llm_filter_enabled") ?? defaults.LlmFilterEnabled,
+                    FailClosed = GetBool(table, "fail_closed") ?? defaults.FailClosed,
+                    BlockedAttachmentExtensions = GetStringList(table, "blocked_attachment_extensions") ?? [.. defaults.BlockedAttachmentExtensions],
                     TrustedSourceAddresses = GetStringList(table, "trusted_source_addresses") ?? [.. defaults.TrustedSourceAddresses],
                     AllowedDestinationAddresses = GetStringList(table, "allowed_destination_addresses") ?? [.. defaults.AllowedDestinationAddresses]
                 };
@@ -313,8 +356,14 @@ public sealed class MailCredentialsStore
             SmtpPort = legacyMail.SmtpPort <= 0 ? 587 : legacyMail.SmtpPort,
             SmtpUseSsl = true,
             PollIntervalMinutes = 5.0,
+            WakeOnMail = true,
             DeleteFromServerOnFetch = legacyMail.DeleteFromServerOnFetch,
             MaxAttachmentMb = legacyMail.MaxAttachmentMb > 0 ? legacyMail.MaxAttachmentMb : 25,
+            SpamFilterEnabled = true,
+            RejectBulkMail = true,
+            LlmFilterEnabled = true,
+            FailClosed = true,
+            BlockedAttachmentExtensions = [.. MailCredentialsSettings.DefaultBlockedAttachmentExtensions],
             TrustedSourceAddresses = [MailCredentialsSettings.AnyAddressToken],
             AllowedDestinationAddresses = [MailCredentialsSettings.AnyAddressToken]
         };
@@ -323,6 +372,7 @@ public sealed class MailCredentialsStore
     private string BuildStarterToml()
     {
         var d = CreateDefaults();
+        var blockedExtList = string.Join(", ", d.BlockedAttachmentExtensions.Select(ext => $"\"{EscapeToml(ext)}\""));
         return $"""
             # Kestrel Per-Sandbox Email Credentials & Policy (Read-Protected from Agent Tools)
             # Edit this file manually; changes take effect automatically on the next poll/send/fetch.
@@ -343,9 +393,20 @@ public sealed class MailCredentialsStore
             smtp_use_ssl = true
 
             # Mailbox check interval while Kestrel is sleeping (in minutes).
+            # Set wake_on_mail = false for fixed-schedule public agents so mail does not interrupt sleep.
             poll_interval_minutes = {d.PollIntervalMinutes.ToString("0.##", CultureInfo.InvariantCulture)}
+            wake_on_mail = true
             delete_from_server_on_fetch = {(d.DeleteFromServerOnFetch ? "true" : "false")}
             max_attachment_mb = {d.MaxAttachmentMb}
+
+            # Two-layer incoming email firewall (screens ALL senders, including trusted addresses).
+            # Confirmed spam/malicious mail is hard-deleted from POP3 before entering context or saving attachments.
+            spam_filter_enabled = true
+            reject_bulk_mail = true
+            llm_filter_enabled = true
+            # When true, transient LLM bouncer errors block delivery and leave the message on POP3 for retry.
+            fail_closed = true
+            blocked_attachment_extensions = [{blockedExtList}]
 
             # Include "ANY_ADDRESS" to allow any sender/recipient, or list explicit email addresses.
             # Note: Untrusted incoming emails are deleted from the POP3 server immediately.

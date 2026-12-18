@@ -4,14 +4,15 @@ namespace Kestrel.Tools;
 
 public sealed partial class AgentTools
 {
-    [Description("Fetch and pop waiting emails from Kestrel's POP3 mailbox. Untrusted senders are automatically deleted as spam without entering context; attachments from trusted senders are saved under inbox_attachments/. Check 'remainingOnServer' in the result and call again if more messages remain.")]
+    [Description("Fetch and pop waiting emails from Kestrel's POP3 mailbox. Untrusted senders and messages flagged by Kestrel's two-layer spam/security firewall (header/bulk checks + isolated 1-shot LLM bouncer) are automatically hard-deleted before entering context or saving attachments; attachments from allowed emails are saved under inbox_attachments/ (dangerous executable/script extensions are skipped). Check 'remainingOnServer' and 'heldForRetryCount' in the result and call again if more messages remain.")]
     public string FetchInbox(
-        [Description("Maximum number of POP3 messages to fetch in this batch (1-50, default 10).")] int maxMessages = 10)
+        [Description("Maximum number of POP3 messages to fetch in this batch (1-50, default 10).")] int maxMessages = 10,
+        CancellationToken cancellationToken = default)
     {
-        return _mail.FetchInbox(maxMessages);
+        return _mail.FetchInbox(maxMessages, cancellationToken);
     }
 
-    [Description("Send an email via SMTP from Kestrel's mailbox to one or more allowed recipients. Use plain-text 'body' for quick alerts or peer agent messages, and optionally add 'htmlBody' or 'htmlBodyFile' for nicely formatted human-facing HTML reports.")]
+    [Description("Send an email via SMTP from Kestrel's mailbox to one or more allowed recipients (subject to allowed_destination_addresses in system/mail_credentials.toml). Use plain-text 'body' for quick alerts or peer agent messages, and optionally add 'htmlBody' or 'htmlBodyFile' for nicely formatted human-facing HTML reports.")]
     public string SendEmail(
         [Description("Destination email address (or comma-separated addresses).")] string to,
         [Description("Email subject line.")] string subject,

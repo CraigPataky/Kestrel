@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Ports;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -26,9 +25,7 @@ public sealed partial class AgentTools
         {
         }
 
-        var availablePorts = SerialPort.GetPortNames()
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var availablePorts = _serial.DiscoverPorts();
         var openPorts = _serial.GetOpenPortNames();
 
         var memoryInfo = ReadMemoryStats();
@@ -80,6 +77,9 @@ public sealed partial class AgentTools
                     enabled = _config.Options.Hardware.Serial.Enabled,
                     txArmed = _serial.TxArmed,
                     defaultBaud = _config.Options.Hardware.Serial.DefaultBaud,
+                    allowedPorts = _config.Options.Hardware.Serial.AllowedPorts.Count == 0
+                        ? (object)"ANY_NON_BLUETOOTH_PORT"
+                        : _config.Options.Hardware.Serial.AllowedPorts,
                     availablePorts,
                     openPorts
                 },

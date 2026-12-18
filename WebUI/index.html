@@ -251,7 +251,7 @@
 
   <main>
     <section class="slab">
-      <div class="slab-header"><span>SERIAL BUS</span><span>9600</span></div>
+      <div class="slab-header"><span>SERIAL BUS</span><span id="serial-baud-badge">9600</span></div>
       <div id="serial-feed" class="log-feed"></div>
     </section>
 
@@ -481,13 +481,31 @@
     const { type, payload } = event.data;
     const now = new Date().toISOString().substring(11, 19);
 
-    if (type === 'SERIAL_RX')
-      appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-rx">RX ${payload.port}:</span> ${payload.line}`);
-    if (type === 'SERIAL_TX')
-      appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">TX ${payload.port}:</span> ${payload.line}`);
+    if (type === 'SERIAL_RX') {
+      const rxLines = Array.isArray(payload.lines) ? payload.lines : (payload.line !== undefined ? [payload.line] : []);
+      for (const line of rxLines) {
+        appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-rx">RX ${escapeHtml(payload.port)}:</span> ${escapeHtml(line)}`);
+      }
+    }
+    if (type === 'SERIAL_TX') {
+      const txText = payload.text ?? payload.line ?? '';
+      appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">TX ${escapeHtml(payload.port)}:</span> ${escapeHtml(txText)}`);
+    }
+    if (type === 'PORT_STATUS') {
+      const badge = document.getElementById('serial-baud-badge');
+      if (payload.open) {
+        if (badge && payload.baudRate) badge.textContent = `${payload.port} @ ${payload.baudRate}`;
+        appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PORT OPEN</span> ${escapeHtml(payload.port)} @ ${escapeHtml(payload.baudRate)} 8N1`);
+      } else {
+        appendRow('serial-feed', `<span class="ts">[${now}]</span> <span class="tag-alert">PORT CLOSED</span> ${escapeHtml(payload.port)}`);
+      }
+    }
     if (type === 'MAIL_TRAFFIC') {
       const tagClass = payload.dir === 'RX_BLOCKED' ? 'tag-err' : (payload.dir === 'RX' ? 'tag-rx' : 'tag-tx');
-      appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="${tagClass}">${escapeHtml(payload.dir)}</span> ${escapeHtml(payload.from)} &rarr; ${escapeHtml(payload.to)} | <b>${escapeHtml(payload.subject)}</b>`);
+      const reasonBadge = payload.reason ? ` <span class="tag-err">[${escapeHtml(payload.reason)}]</span>` : '';
+      const heldBadge = payload.heldOnServer ? ` <span class="tag-tx">[HELD ON POP3]</span>` : '';
+      const detailBlock = payload.detail ? `<span class="trace-block">${escapeHtml(payload.detail)}</span>` : '';
+      appendRow('mail-feed', `<span class="ts">[${now}]</span> <span class="${tagClass}">${escapeHtml(payload.dir)}</span>${reasonBadge}${heldBadge} ${escapeHtml(payload.from)} &rarr; ${escapeHtml(payload.to)} | <b>${escapeHtml(payload.subject)}</b>${detailBlock}`);
     }
     if (type === 'MAIL_POLL') {
       mailTelemetry.lastPollMs = payload.utc ? Date.parse(payload.utc) : Date.now();
