@@ -38,7 +38,7 @@ Fallback LLM configuration. Any key present in `system/llmcredentials.toml` over
 | `max_wake_tokens` | int | `300000` | Cumulative token spend cap across a single wake episode (planner turns + thinking tokens + `InspectImage` / `InspectPdfPage` / `MailSecurityFilter` sub-calls). Follows the same 80% drowsy / 100% lockdown policy and resets to `0` on sleep. Set to `0` to disable. |
 | `wrap_up_steps` | int | `5` | Number of grace turns granted after `[NAP LOCK]` engages to commit files/state/journal/email and call `EnterSleep` before Kestrel forces `TOKEN_LIMIT_SLEEP`. Clamped to `1..20` (`<= 0` resets to `5`). |
 
-> **Wrap-Up Allowed Tools During `[NAP LOCK]`:** `WriteFile`, `EditFile`, `SetState`, `WriteJournalEntry`, `Comment`, `RenderDocument`, `SendEmail`, and `EnterSleep`.
+> **Wrap-Up Allowed Tools During `[NAP LOCK]`:** `WriteFile`, `AppendFile`, `EditFile`, `SetState`, `WriteJournalEntry`, `Comment`, `RenderDocument`, `ZipFiles`, `SendEmail`, and `EnterSleep`.
 
 ### `[chrono]`
 | Key | Type | Default | Description |

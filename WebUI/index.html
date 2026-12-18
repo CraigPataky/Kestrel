@@ -334,12 +334,12 @@
     const objective = document.getElementById('loop-objective').value || 'Orient yourself and carry out your job description.';
     const maxSteps = parseInt(document.getElementById('loop-steps').value || '40', 10);
     const result = bridge?.StartAgentLoop(objective, Number.isNaN(maxSteps) ? 40 : maxSteps);
-    if (result) appendRow('tool-feed', `<span class="ts">[${new Date().toISOString().substring(11, 19)}]</span> <span class="tag-call">LOOP</span> ${result}`);
+    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-call">LOOP</span> ${result}`);
   }
 
   function stopLoop() {
     const result = bridge?.StopAgentLoop('OPERATOR_STOP');
-    if (result) appendRow('tool-feed', `<span class="ts">[${new Date().toISOString().substring(11, 19)}]</span> <span class="tag-alert">LOOP</span> ${result}`);
+    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-alert">LOOP</span> ${result}`);
   }
 
   function escapeHtml(value) {
@@ -479,7 +479,7 @@
 
   window.chrome?.webview?.addEventListener('message', event => {
     const { type, payload } = event.data;
-    const now = new Date().toISOString().substring(11, 19);
+    const now = formatLocalTime(Date.now());
 
     if (type === 'SERIAL_RX') {
       const rxLines = Array.isArray(payload.lines) ? payload.lines : (payload.line !== undefined ? [payload.line] : []);

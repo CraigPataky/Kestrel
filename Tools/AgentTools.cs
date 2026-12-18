@@ -35,11 +35,13 @@ public sealed partial class AgentTools
     private static readonly HashSet<string> WrapUpAllowedToolNames = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(WriteFile),
+        nameof(AppendFile),
         nameof(EditFile),
         nameof(SetState),
         nameof(WriteJournalEntry),
         nameof(Comment),
         nameof(RenderDocument),
+        nameof(ZipFiles),
         nameof(SendEmail),
         nameof(EnterSleep)
     };
@@ -91,6 +93,7 @@ public sealed partial class AgentTools
             AIFunctionFactory.Create(GetEnvironmentInfo),
             AIFunctionFactory.Create(ReadFile),
             AIFunctionFactory.Create(WriteFile),
+            AIFunctionFactory.Create(AppendFile),
             AIFunctionFactory.Create(ListFiles),
             AIFunctionFactory.Create(DeleteFile),
             AIFunctionFactory.Create(EditFile),

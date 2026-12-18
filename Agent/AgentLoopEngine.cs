@@ -568,7 +568,7 @@ public sealed class AgentLoopEngine : IDisposable
             var notice =
                 $"\n\n[HARNESS NAP TIME — LOCKDOWN]: Token limit reached ({napLockReason}). " +
                 "All read/fetch/explore tools are now locked. Only output/commit and sleep tools remain available " +
-                "(WriteFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, SendEmail, EnterSleep). " +
+                "(WriteFile, AppendFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, ZipFiles, SendEmail, EnterSleep). " +
                 $"Commit your progress/notes/email and call EnterSleep within {wrapUpTurnsRemaining} step(s), or the harness will force sleep.";
             return (notice, false);
         }
@@ -624,7 +624,7 @@ public sealed class AgentLoopEngine : IDisposable
         if (napLockActive && !_tools.IsAllowedDuringWrapUp(toolName))
         {
             return $"ERR_TOOL_LOCKED_NAP_TIME: '{toolName}' is locked during nap-time wrap-up. " +
-                   "Use only WriteFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, SendEmail, or EnterSleep.";
+                   "Use only WriteFile, AppendFile, EditFile, SetState, WriteJournalEntry, Comment, RenderDocument, ZipFiles, SendEmail, or EnterSleep.";
         }
 
         var output = _tools.InvokeSynchronous(toolName, args, token);

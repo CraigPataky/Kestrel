@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using Kestrel.Config;
 
@@ -12,6 +13,7 @@ public sealed class SandboxFileSystem
     public const string MailCredentialsRelativePath = "system/mail_credentials.toml";
     public const string McpConfigRelativePath = "system/mcp.json";
     public const string HelpersConfigRelativePath = "system/helpers.toml";
+    private const int MaxReadFileChars = 16_000;
 
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -122,6 +124,40 @@ public sealed class SandboxFileSystem
         return $"FS_WRITTEN: {relativePath} ({content.Length} chars)";
     }
 
+    public string AppendFile(string relativePath, string content, bool ensureLeadingNewline = true)
+    {
+        lock (_fsGate)
+        {
+            var target = ResolveSafePath(relativePath);
+            if (IsProtectedSystemPath(target))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {relativePath}";
+
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+            var payload = content ?? string.Empty;
+            if (ensureLeadingNewline &&
+                payload.Length > 0 &&
+                payload[0] != '\n' &&
+                payload[0] != '\r' &&
+                File.Exists(target))
+            {
+                var info = new FileInfo(target);
+                if (info.Length > 0)
+                {
+                    using var fs = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    fs.Seek(-1, SeekOrigin.End);
+                    int lastByte = fs.ReadByte();
+                    if (lastByte != '\n')
+                        payload = "\n" + payload;
+                }
+            }
+
+            File.AppendAllText(target, payload, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            var finalLen = new FileInfo(target).Length;
+            return $"FS_APPENDED: {relativePath} (+{payload.Length} chars, total={finalLen} bytes)";
+        }
+    }
+
     public string ReadFile(string relativePath)
     {
         lock (_fsGate)
@@ -131,6 +167,121 @@ public sealed class SandboxFileSystem
                 return $"ERR_RESTRICTED_SECRET_FILE: {relativePath} contains credentials and cannot be read by agent tools.";
 
             return File.ReadAllText(target);
+        }
+    }
+
+    public string ReadFileWindow(string relativePath, int startLine = 0, int maxLines = 0, int tailLines = 0)
+    {
+        lock (_fsGate)
+        {
+            var target = ResolveSafePath(relativePath);
+            if (IsRestrictedSecretFullPath(target))
+                return $"ERR_RESTRICTED_SECRET_FILE: {relativePath} contains credentials and cannot be read by agent tools.";
+
+            if (!File.Exists(target))
+                return $"ERR_FILE_NOT_FOUND: {relativePath}";
+
+            var fullText = File.ReadAllText(target);
+            bool explicitWindow = startLine > 0 || maxLines > 0 || tailLines > 0;
+            if (!explicitWindow && fullText.Length <= MaxReadFileChars)
+                return fullText;
+
+            var normalized = fullText.Replace("\r\n", "\n").Replace('\r', '\n');
+            var lines = normalized.Split('\n');
+            int totalLines = lines.Length;
+            int totalChars = fullText.Length;
+
+            if (totalLines == 0)
+                return string.Empty;
+
+            if (tailLines > 0)
+            {
+                int requested = Math.Min(tailLines, totalLines);
+                int minStartIdx = totalLines - requested;
+                var picked = new List<string>();
+                int usedChars = 0;
+                int actualStartIdx = totalLines;
+                bool clippedByChars = false;
+
+                for (int i = totalLines - 1; i >= minStartIdx; i--)
+                {
+                    var line = lines[i];
+                    int added = line.Length + (picked.Count > 0 ? 1 : 0);
+                    if (usedChars + added > MaxReadFileChars)
+                    {
+                        if (picked.Count == 0)
+                        {
+                            // Single line exceeds cap: keep its trailing portion.
+                            var tailSlice = line.Length > MaxReadFileChars
+                                ? "..." + line[^(MaxReadFileChars - 3)..]
+                                : line;
+                            picked.Add(tailSlice);
+                            actualStartIdx = i;
+                        }
+                        clippedByChars = true;
+                        break;
+                    }
+
+                    picked.Add(line);
+                    usedChars += added;
+                    actualStartIdx = i;
+                }
+
+                picked.Reverse();
+                var body = string.Join("\n", picked);
+                var header = $"[File: {relativePath} | tail lines {actualStartIdx + 1}-{totalLines} of {totalLines} | {totalChars:N0} total chars]";
+                if (clippedByChars)
+                    return $"{header}\n{body}\n...[CLIPPED tail at {MaxReadFileChars:N0} chars; use ReadFile(..., startLine, maxLines) for older lines or AppendFile(...) to add to the end.]";
+                return $"{header}\n{body}";
+            }
+
+            int fromIdx = Math.Max(0, (startLine <= 0 ? 1 : startLine) - 1);
+            if (fromIdx >= totalLines)
+                return $"[File: {relativePath} | requested startLine {startLine} exceeds file length ({totalLines} lines, {totalChars:N0} total chars). Use tailLines to inspect the end.]";
+
+            int maxIdxExclusive = maxLines > 0
+                ? Math.Min(totalLines, fromIdx + maxLines)
+                : totalLines;
+
+            var sb = new StringBuilder();
+            int lastIdxIncluded = fromIdx - 1;
+            bool truncatedByChars = false;
+
+            for (int i = fromIdx; i < maxIdxExclusive; i++)
+            {
+                var line = lines[i];
+                int added = line.Length + (sb.Length > 0 ? 1 : 0);
+                if (sb.Length + added > MaxReadFileChars)
+                {
+                    if (sb.Length == 0)
+                    {
+                        sb.Append(line.AsSpan(0, Math.Min(line.Length, MaxReadFileChars)));
+                        lastIdxIncluded = i;
+                    }
+                    truncatedByChars = true;
+                    break;
+                }
+
+                if (sb.Length > 0)
+                    sb.Append('\n');
+                sb.Append(line);
+                lastIdxIncluded = i;
+            }
+
+            int firstLine1 = fromIdx + 1;
+            int lastLine1 = Math.Max(firstLine1, lastIdxIncluded + 1);
+            bool moreLinesRemain = lastLine1 < totalLines;
+
+            var rangeHeader = $"[File: {relativePath} | lines {firstLine1}-{lastLine1} of {totalLines} | {totalChars:N0} total chars]";
+            if (truncatedByChars || moreLinesRemain)
+            {
+                var reason = truncatedByChars
+                    ? $"TRUNCATED at {MaxReadFileChars:N0} chars"
+                    : $"{totalLines - lastLine1} more line(s) follow";
+                return $"{rangeHeader}\n{sb}\n...[{reason}. Use ReadFile(\"{relativePath}\", startLine={lastLine1 + 1}, maxLines=150) to continue, ReadFile(\"{relativePath}\", tailLines=60) for recent entries, SearchFiles(...) to locate a section, or AppendFile(...) to add to the end without reading the whole file.]";
+            }
+
+            return $"{rangeHeader}\n{sb}";
         }
     }
 
