@@ -8,7 +8,9 @@ public sealed class AgentMemoryModule
 {
     private const string StatePath = "system/state.json";
     private const string JournalPath = "system/journal.txt";
-    private const int JournalMaxEntries = 25;
+    private const int JournalMaxEntries = 100;
+    private const string AuditPath = "system/audit.txt";
+    private const int AuditMaxEntries = 2000;
 
     private readonly SandboxFileSystem _fs;
     private readonly ITelemetryBus _bus;
@@ -107,8 +109,37 @@ public sealed class AgentMemoryModule
         }
     }
 
-    public string JournalAppend(string category, string note)
-        => WriteJournalEntry($"[{category.ToUpperInvariant()}] {note}");
+    public void WriteAuditEntry(string category, string note)
+    {
+        var cleanCategory = string.IsNullOrWhiteSpace(category)
+            ? "SYSTEM"
+            : category.Trim().ToUpperInvariant().Replace("\r", "").Replace("\n", "");
+
+        var cleanNote = string.IsNullOrWhiteSpace(note)
+            ? "No details provided."
+            : note.Trim().Replace("\r", " ").Replace("\n", " ");
+
+        var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        var line = $"{stamp} [{cleanCategory}] {cleanNote}";
+
+        lock (_gate)
+        {
+            var path = _fs.ResolveSafePath(AuditPath);
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            var lines = File.Exists(path)
+                ? File.ReadAllLines(path).Where(l => !string.IsNullOrWhiteSpace(l)).ToList()
+                : new List<string>();
+
+            lines.Add(line);
+            if (lines.Count > AuditMaxEntries)
+                lines = lines.Skip(lines.Count - AuditMaxEntries).ToList();
+
+            File.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        }
+    }
 
     private List<string> LoadJournalEntriesUnsafe()
     {

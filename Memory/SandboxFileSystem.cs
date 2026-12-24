@@ -1,7 +1,9 @@
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Kestrel.Config;
 
 namespace Kestrel.Memory;
@@ -285,8 +287,14 @@ public sealed class SandboxFileSystem
         }
     }
 
-    public string ListFiles(string relativeDir = "")
+    public string ListFiles(string relativeDir = "", string pattern = "*", int maxResults = 200)
     {
+        var safePattern = string.IsNullOrWhiteSpace(pattern) ? "*" : pattern.Trim();
+        if (safePattern.IndexOfAny(['/', '\\', '\0']) >= 0)
+            return "ERR_INVALID_PATTERN: Pattern must be a filename wildcard (e.g. '*.pdf' or '*notes*'), without path separators. Use relativeDir to scope by directory.";
+
+        var limit = Math.Clamp(maxResults, 1, 500);
+
         lock (_fsGate)
         {
             var dir = string.IsNullOrEmpty(relativeDir)
@@ -294,12 +302,37 @@ public sealed class SandboxFileSystem
                 : ResolveSafePath(relativeDir);
 
             if (IsProtectedSystemPath(dir) || !Directory.Exists(dir))
-                return "[]";
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    matchingCount = 0,
+                    truncated = false,
+                    files = Array.Empty<string>()
+                });
+            }
 
-            var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
-                .Where(f => !IsProtectedSystemPath(f))
-                .Select(f => Path.GetRelativePath(RootPath, f).Replace('\\', '/'));
-            return JsonSerializer.Serialize(files);
+            try
+            {
+                var allMatching = Directory.GetFiles(dir, safePattern, SearchOption.AllDirectories)
+                    .Where(f => !IsProtectedSystemPath(f))
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .Select(f => Path.GetRelativePath(RootPath, f).Replace('\\', '/'))
+                    .ToList();
+
+                var truncated = allMatching.Count > limit;
+                var sliced = truncated ? allMatching.Take(limit).ToList() : allMatching;
+
+                return JsonSerializer.Serialize(new
+                {
+                    matchingCount = allMatching.Count,
+                    truncated,
+                    files = sliced
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return $"ERR_INVALID_PATTERN: {ex.Message}";
+            }
         }
     }
 
@@ -318,6 +351,364 @@ public sealed class SandboxFileSystem
         }
 
         return $"FS_DELETED: {relativePath}";
+    }
+
+    public string CreateDirectory(string relativePath)
+    {
+        lock (_fsGate)
+        {
+            var target = ResolveSafePath(relativePath);
+            if (IsProtectedSystemPath(target))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {relativePath}";
+
+            if (File.Exists(target))
+                return $"ERR_PATH_IS_FILE: A file already exists at '{relativePath}'.";
+
+            var normalized = Path.GetRelativePath(RootPath, target).Replace('\\', '/');
+            if (Directory.Exists(target))
+                return $"FS_DIR_EXISTS: {normalized}";
+
+            Directory.CreateDirectory(target);
+            return $"FS_DIR_CREATED: {normalized}";
+        }
+    }
+
+    public string DeleteDirectory(string relativePath)
+    {
+        lock (_fsGate)
+        {
+            var target = ResolveSafePath(relativePath);
+            if (IsProtectedSystemPath(target))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {relativePath}";
+
+            if (File.Exists(target))
+                return $"ERR_NOT_A_DIRECTORY: '{relativePath}' is a file; use DeleteFile instead.";
+
+            if (!Directory.Exists(target))
+                return $"ERR_DIR_NOT_FOUND: {relativePath}";
+
+            if (Directory.EnumerateFileSystemEntries(target).Any())
+                return $"ERR_DIR_NOT_EMPTY: Directory '{relativePath}' is not empty. Move or delete its contents first.";
+
+            var normalized = Path.GetRelativePath(RootPath, target).Replace('\\', '/');
+            Directory.Delete(target, recursive: false);
+            return $"FS_DIR_DELETED: {normalized}";
+        }
+    }
+
+    public string MoveFile(string sourcePath, string destinationPath, bool overwrite = false)
+    {
+        lock (_fsGate)
+        {
+            var srcFull = ResolveSafePath(sourcePath);
+            var dstFull = ResolveSafePath(destinationPath);
+
+            if (IsProtectedSystemPath(srcFull))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {sourcePath}";
+
+            if (IsProtectedSystemPath(dstFull))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {destinationPath}";
+
+            if (Directory.Exists(srcFull))
+                return $"ERR_SOURCE_IS_DIRECTORY: '{sourcePath}' is a directory; MoveFile only moves files.";
+
+            if (!File.Exists(srcFull))
+                return $"ERR_FILE_NOT_FOUND: {sourcePath}";
+
+            var srcRel = Path.GetRelativePath(RootPath, srcFull).Replace('\\', '/');
+            var dstRel = Path.GetRelativePath(RootPath, dstFull).Replace('\\', '/');
+
+            if (string.Equals(srcFull, dstFull, StringComparison.Ordinal))
+                return $"FS_MOVED_NOOP: '{srcRel}' is already at that path.";
+
+            bool isCaseOnlyRename = string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase);
+
+            if (Directory.Exists(dstFull))
+                return $"ERR_DESTINATION_IS_DIRECTORY: '{destinationPath}' is an existing directory; specify the full target file path (e.g. '{dstRel}/{Path.GetFileName(srcFull)}').";
+
+            if (!isCaseOnlyRename && File.Exists(dstFull) && !overwrite)
+                return $"ERR_FILE_EXISTS: {destinationPath} already exists. Set overwrite=true to replace it.";
+
+            Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
+            File.Move(srcFull, dstFull, overwrite: overwrite && !isCaseOnlyRename);
+            return $"FS_MOVED: {srcRel} -> {dstRel}";
+        }
+    }
+
+    public string CopyFile(string sourcePath, string destinationPath, bool overwrite = false)
+    {
+        lock (_fsGate)
+        {
+            var srcFull = ResolveSafePath(sourcePath);
+            var dstFull = ResolveSafePath(destinationPath);
+
+            if (IsRestrictedSecretFullPath(srcFull))
+                return $"ERR_RESTRICTED_SECRET_FILE: {sourcePath} contains credentials and cannot be copied by agent tools.";
+
+            if (IsProtectedSystemPath(dstFull))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {destinationPath}";
+
+            if (Directory.Exists(srcFull))
+                return $"ERR_SOURCE_IS_DIRECTORY: '{sourcePath}' is a directory; CopyFile only copies files.";
+
+            if (!File.Exists(srcFull))
+                return $"ERR_FILE_NOT_FOUND: {sourcePath}";
+
+            var srcRel = Path.GetRelativePath(RootPath, srcFull).Replace('\\', '/');
+            var dstRel = Path.GetRelativePath(RootPath, dstFull).Replace('\\', '/');
+
+            if (string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase))
+                return $"ERR_SAME_PATH: Source and destination refer to the same file '{srcRel}'.";
+
+            if (Directory.Exists(dstFull))
+                return $"ERR_DESTINATION_IS_DIRECTORY: '{destinationPath}' is an existing directory; specify the full target file path (e.g. '{dstRel}/{Path.GetFileName(srcFull)}').";
+
+            if (File.Exists(dstFull) && !overwrite)
+                return $"ERR_FILE_EXISTS: {destinationPath} already exists. Set overwrite=true to replace it.";
+
+            Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
+            File.Copy(srcFull, dstFull, overwrite);
+            var bytes = new FileInfo(dstFull).Length;
+            return $"FS_COPIED: {srcRel} -> {dstRel} ({bytes} bytes)";
+        }
+    }
+
+    public string MoveDirectory(string sourceDir, string destinationDir)
+    {
+        lock (_fsGate)
+        {
+            var srcFull = ResolveSafePath(sourceDir);
+            var dstFull = ResolveSafePath(destinationDir);
+
+            if (IsProtectedSystemPath(srcFull))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {sourceDir}";
+
+            if (IsProtectedSystemPath(dstFull))
+                return $"ERR_PROTECTED_SYSTEM_PATH: {destinationDir}";
+
+            if (File.Exists(srcFull))
+                return $"ERR_SOURCE_IS_FILE: '{sourceDir}' is a file; use MoveFile instead.";
+
+            if (!Directory.Exists(srcFull))
+                return $"ERR_DIR_NOT_FOUND: {sourceDir}";
+
+            var srcRel = Path.GetRelativePath(RootPath, srcFull).Replace('\\', '/');
+            var dstRel = Path.GetRelativePath(RootPath, dstFull).Replace('\\', '/');
+
+            if (string.Equals(srcFull, dstFull, StringComparison.Ordinal))
+                return $"FS_DIR_MOVED_NOOP: '{srcRel}' is already at that path.";
+
+            var srcPrefix = Path.EndsInDirectorySeparator(srcFull)
+                ? srcFull
+                : srcFull + Path.DirectorySeparatorChar;
+            if (dstFull.StartsWith(srcPrefix, StringComparison.OrdinalIgnoreCase))
+                return $"ERR_CANNOT_MOVE_INTO_SELF: Cannot move '{srcRel}' into its own subdirectory '{dstRel}'.";
+
+            if (File.Exists(dstFull))
+                return $"ERR_DESTINATION_IS_FILE: A file already exists at '{destinationDir}'.";
+
+            bool isCaseOnlyRename = string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase);
+            if (!isCaseOnlyRename && Directory.Exists(dstFull))
+                return $"ERR_DIR_EXISTS: Destination directory '{destinationDir}' already exists.";
+
+            var dstParent = Path.GetDirectoryName(dstFull)!;
+            Directory.CreateDirectory(dstParent);
+
+            if (isCaseOnlyRename)
+            {
+                var tempPath = Path.Combine(dstParent, $".kestrel_ren_{Guid.NewGuid():N}");
+                Directory.Move(srcFull, tempPath);
+                Directory.Move(tempPath, dstFull);
+            }
+            else
+            {
+                Directory.Move(srcFull, dstFull);
+            }
+
+            return $"FS_DIR_MOVED: {srcRel} -> {dstRel}";
+        }
+    }
+
+    public string InspectFile(string relativePath)
+    {
+        const long maxLineCountBytes = 10L * 1024 * 1024;
+        const int maxListedDirEntries = 50;
+
+        lock (_fsGate)
+        {
+            var target = ResolveSafePath(relativePath);
+            if (IsRestrictedSecretFullPath(target))
+                return $"ERR_RESTRICTED_SECRET_FILE: {relativePath} contains credentials and cannot be inspected by agent tools.";
+
+            var normalized = Path.GetRelativePath(RootPath, target).Replace('\\', '/');
+            bool isProtectedSystem = IsProtectedSystemPath(target);
+
+            if (Directory.Exists(target))
+            {
+                var dirInfo = new DirectoryInfo(target);
+                var subDirs = Directory.GetDirectories(target)
+                    .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var files = Directory.GetFiles(target)
+                    .Where(f => !IsRestrictedSecretFullPath(f))
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var entries = new List<string>();
+                foreach (var d in subDirs)
+                {
+                    if (entries.Count >= maxListedDirEntries) break;
+                    entries.Add(Path.GetFileName(d) + "/");
+                }
+                foreach (var f in files)
+                {
+                    if (entries.Count >= maxListedDirEntries) break;
+                    entries.Add(Path.GetFileName(f));
+                }
+
+                int totalDirectEntries = subDirs.Count + files.Count;
+                return JsonSerializer.Serialize(new
+                {
+                    exists = true,
+                    kind = "directory",
+                    path = normalized,
+                    name = dirInfo.Name,
+                    directSubdirectoryCount = subDirs.Count,
+                    directFileCount = files.Count,
+                    isEmpty = totalDirectEntries == 0,
+                    truncatedEntries = totalDirectEntries > maxListedDirEntries,
+                    directEntries = entries,
+                    createdUtc = dirInfo.CreationTimeUtc.ToString("O"),
+                    modifiedUtc = dirInfo.LastWriteTimeUtc.ToString("O"),
+                    isProtectedSystemPath = isProtectedSystem
+                }, new JsonSerializerOptions { WriteIndented = true });
+            }
+
+            if (!File.Exists(target))
+                return $"ERR_PATH_NOT_FOUND: {relativePath}";
+
+            const long maxHashBytes = 50L * 1024 * 1024;
+            var info = new FileInfo(target);
+            var ext = info.Extension.ToLowerInvariant();
+            var (contentKind, category, suggestedTools) = ClassifyFile(target, ext, info.Length);
+
+            int? lineCount = null;
+            if (contentKind is "text" or "empty" && info.Length <= maxLineCountBytes)
+            {
+                lineCount = CountTextLines(target, info.Length);
+            }
+
+            string? sha256 = info.Length <= maxHashBytes ? ComputeSha256Hex(target) : null;
+
+            return JsonSerializer.Serialize(new
+            {
+                exists = true,
+                kind = "file",
+                path = normalized,
+                name = info.Name,
+                extension = ext,
+                sizeBytes = info.Length,
+                sizeFormatted = FormatByteSize(info.Length),
+                contentKind,
+                category,
+                lineCount,
+                sha256,
+                createdUtc = info.CreationTimeUtc.ToString("O"),
+                modifiedUtc = info.LastWriteTimeUtc.ToString("O"),
+                isReadOnly = info.IsReadOnly,
+                isProtectedSystemPath = isProtectedSystem,
+                suggestedTools
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
+    }
+
+    private static (string ContentKind, string Category, string[] SuggestedTools) ClassifyFile(
+        string fullPath,
+        string ext,
+        long length)
+    {
+        if (ext is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".bmp" or ".ico")
+            return ("binary", "image", ["InspectImage", "EditImage"]);
+
+        if (ext == ".pdf")
+            return ("binary", "pdf", ["GetPdfInfo", "SearchPdf", "ReadPdfPages", "InspectPdfPage"]);
+
+        if (ext == ".zip")
+            return ("binary", "zip_archive", ["UnzipFile"]);
+
+        if (ext is ".gz" or ".7z" or ".tar" or ".rar")
+            return ("binary", "archive", []);
+
+        if (ext is ".stl" or ".obj" or ".step" or ".stp")
+            return (IsLikelyTextFile(fullPath, length) ? "text" : "binary", "cad_mesh", ["ReadFile"]);
+
+        if (length == 0)
+            return ("empty", "text", ["WriteFile", "AppendFile"]);
+
+        if (BinaryExtensions.Contains(ext) || !IsLikelyTextFile(fullPath, length))
+            return ("binary", "binary", []);
+
+        var tools = ext is ".html" or ".htm" or ".md"
+            ? new[] { "ReadFile", "AppendFile", "EditFile", "SearchFiles", "RenderDocument" }
+            : new[] { "ReadFile", "AppendFile", "EditFile", "SearchFiles" };
+
+        return ("text", "text", tools);
+    }
+
+    private static bool IsLikelyTextFile(string fullPath, long length)
+    {
+        if (length == 0)
+            return true;
+
+        Span<byte> header = stackalloc byte[512];
+        using var fs = File.OpenRead(fullPath);
+        int read = fs.Read(header);
+        for (int i = 0; i < read; i++)
+        {
+            if (header[i] == 0)
+                return false;
+        }
+        return true;
+    }
+
+    private static int CountTextLines(string fullPath, long length)
+    {
+        if (length == 0)
+            return 0;
+
+        int lines = 1;
+        var buffer = new byte[64 * 1024];
+        using var fs = File.OpenRead(fullPath);
+        int read;
+        while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            for (int i = 0; i < read; i++)
+            {
+                if (buffer[i] == (byte)'\n')
+                    lines++;
+            }
+        }
+        return lines;
+    }
+
+    private static string FormatByteSize(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB"];
+        double value = bytes;
+        int unitIdx = 0;
+        while (value >= 1024.0 && unitIdx < units.Length - 1)
+        {
+            value /= 1024.0;
+            unitIdx++;
+        }
+        return unitIdx == 0 ? $"{bytes} B" : $"{value:0.##} {units[unitIdx]}";
+    }
+
+    private static string ComputeSha256Hex(string fullPath)
+    {
+        using var fs = File.OpenRead(fullPath);
+        var hash = SHA256.HashData(fs);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     public string EditFile(string relativePath, string oldText, string newText, bool replaceAll = false)
@@ -372,13 +763,27 @@ public sealed class SandboxFileSystem
         }
     }
 
-    public string SearchFiles(string query, string relativePath = "", bool caseSensitive = false, int maxMatches = 25)
+    public string SearchFiles(string query, string relativePath = "", bool caseSensitive = false, int maxMatches = 25, bool isRegex = false)
     {
         if (string.IsNullOrWhiteSpace(query))
             return "ERR_QUERY_EMPTY: Provide non-empty search text.";
 
         var safeLimit = Math.Clamp(maxMatches, 1, 100);
         var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        Regex? regex = null;
+        if (isRegex)
+        {
+            var regexOptions = RegexOptions.CultureInvariant | (caseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase);
+            try
+            {
+                regex = new Regex(query, regexOptions, TimeSpan.FromMilliseconds(250));
+            }
+            catch (ArgumentException ex)
+            {
+                return $"ERR_INVALID_REGEX: {ex.Message}";
+            }
+        }
+
         var matches = new List<object>();
         var truncated = false;
 
@@ -418,7 +823,24 @@ public sealed class SandboxFileSystem
                 foreach (var line in File.ReadLines(file))
                 {
                     lineNumber++;
-                    if (line.Contains(query, comparison))
+                    bool isMatch;
+                    if (regex is not null)
+                    {
+                        try
+                        {
+                            isMatch = regex.IsMatch(line);
+                        }
+                        catch (RegexMatchTimeoutException)
+                        {
+                            return $"ERR_REGEX_TIMEOUT: Regex evaluation timed out on '{relFile}' line {lineNumber}. Simplify the pattern or set isRegex=false.";
+                        }
+                    }
+                    else
+                    {
+                        isMatch = line.Contains(query, comparison);
+                    }
+
+                    if (isMatch)
                     {
                         var clipped = line.Trim();
                         if (clipped.Length > 240)
@@ -447,6 +869,7 @@ public sealed class SandboxFileSystem
         return JsonSerializer.Serialize(new
         {
             query,
+            isRegex,
             matchCount = matches.Count,
             truncated,
             matches

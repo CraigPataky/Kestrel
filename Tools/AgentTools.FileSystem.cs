@@ -46,14 +46,16 @@ public sealed partial class AgentTools
         return _fs.AppendFile(relativePath, content, ensureLeadingNewline);
     }
 
-    [Description("List files inside the sandbox or a specific sandbox subdirectory (omits the protected system/ folder).")]
+    [Description("List files inside the sandbox or a specific sandbox subdirectory (omits the protected system/ folder). Supports an optional filename wildcard pattern and maxResults cap to avoid blowing up context on large sandboxes.")]
     public string ListFiles(
-        [Description("Directory relative to the sandbox root (e.g. 'captures' or 'skills'), or empty string for the entire sandbox.")] string relativeDir = "")
+        [Description("Directory relative to the sandbox root (e.g. 'captures' or 'skills'), or empty string for the entire sandbox.")] string relativeDir = "",
+        [Description("Optional filename wildcard filter (e.g. '*.md', '*.pdf', '*report*'). Default '*' matches all files.")] string pattern = "*",
+        [Description("Maximum number of file paths to return (1-500, default 200).")] int maxResults = 200)
     {
         if (!string.IsNullOrEmpty(relativeDir) && !_fs.IsAllowed(relativeDir))
             return $"ERR_PATH_NOT_ALLOWED: {relativeDir}";
 
-        return _fs.ListFiles(relativeDir);
+        return _fs.ListFiles(relativeDir, pattern, maxResults);
     }
 
     [Description("Delete a file inside the agent sandbox. Protected system/ files cannot be deleted.")]
@@ -64,6 +66,104 @@ public sealed partial class AgentTools
             return $"ERR_PATH_NOT_ALLOWED: {relativePath}";
 
         return _fs.DeleteFile(relativePath);
+    }
+
+    [Description("Inspect metadata for a file or directory inside the sandbox without loading its contents into context (returns size, extension, text/binary classification, line count for text files, SHA-256 hash up to 50 MB, timestamps, and suggested tools; for directories returns direct counts and entry names). Blocks restricted credential files under system/.")]
+    public string InspectFile(
+        [Description("Path to a file or directory relative to the sandbox root without a 'sandbox/' prefix (e.g. 'correspondence/craig.md', 'inbox_attachments/part.stl', or 'skills').")] string relativePath)
+    {
+        if (!_fs.IsAllowed(relativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {relativePath}";
+
+        return _fs.InspectFile(relativePath);
+    }
+
+    [Description("Copy a text or binary file inside the sandbox (creates destination parent directories automatically). Blocks restricted credential files on source and protected system/ paths on destination.")]
+    public string CopyFile(
+        [Description("Existing source file path relative to the sandbox root without a 'sandbox/' prefix.")] string sourcePath,
+        [Description("Destination file path relative to the sandbox root without a 'sandbox/' prefix (must include the filename).")] string destinationPath,
+        [Description("Set true to overwrite an existing destination file; false (default) fails if the destination file already exists.")] bool overwrite = false)
+    {
+        if (!_fs.IsAllowed(sourcePath))
+            return $"ERR_PATH_NOT_ALLOWED: {sourcePath}";
+
+        if (!_fs.IsAllowed(destinationPath))
+            return $"ERR_PATH_NOT_ALLOWED: {destinationPath}";
+
+        if (_fs.IsRestrictedSecretPath(sourcePath))
+            return $"ERR_RESTRICTED_SECRET_FILE: {sourcePath}";
+
+        if (_fs.IsSystemPath(destinationPath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {destinationPath}";
+
+        return _fs.CopyFile(sourcePath, destinationPath, overwrite);
+    }
+
+    [Description("Move or rename a file inside the sandbox (creates destination parent directories automatically). Protects system/ paths on both source and destination.")]
+    public string MoveFile(
+        [Description("Existing source file path relative to the sandbox root without a 'sandbox/' prefix.")] string sourcePath,
+        [Description("Destination file path relative to the sandbox root without a 'sandbox/' prefix (must include the filename).")] string destinationPath,
+        [Description("Set true to overwrite an existing destination file; false (default) fails if the destination file already exists.")] bool overwrite = false)
+    {
+        if (!_fs.IsAllowed(sourcePath))
+            return $"ERR_PATH_NOT_ALLOWED: {sourcePath}";
+
+        if (!_fs.IsAllowed(destinationPath))
+            return $"ERR_PATH_NOT_ALLOWED: {destinationPath}";
+
+        if (_fs.IsSystemPath(sourcePath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {sourcePath}";
+
+        if (_fs.IsSystemPath(destinationPath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {destinationPath}";
+
+        return _fs.MoveFile(sourcePath, destinationPath, overwrite);
+    }
+
+    [Description("Create a directory (and any missing parent directories) inside the sandbox. Protected system/ paths cannot be modified.")]
+    public string CreateDirectory(
+        [Description("Directory path relative to the sandbox root without a 'sandbox/' prefix (e.g. 'archive/2026-12').")] string relativePath)
+    {
+        if (!_fs.IsAllowed(relativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {relativePath}";
+
+        if (_fs.IsSystemPath(relativePath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {relativePath}";
+
+        return _fs.CreateDirectory(relativePath);
+    }
+
+    [Description("Move or rename an entire directory (and its contents) inside the sandbox in a single step. Protects system/ paths on both source and destination, and fails safely if the destination directory already exists.")]
+    public string MoveDirectory(
+        [Description("Existing source directory path relative to the sandbox root without a 'sandbox/' prefix.")] string sourceDir,
+        [Description("New destination directory path relative to the sandbox root without a 'sandbox/' prefix.")] string destinationDir)
+    {
+        if (!_fs.IsAllowed(sourceDir))
+            return $"ERR_PATH_NOT_ALLOWED: {sourceDir}";
+
+        if (!_fs.IsAllowed(destinationDir))
+            return $"ERR_PATH_NOT_ALLOWED: {destinationDir}";
+
+        if (_fs.IsSystemPath(sourceDir))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {sourceDir}";
+
+        if (_fs.IsSystemPath(destinationDir))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {destinationDir}";
+
+        return _fs.MoveDirectory(sourceDir, destinationDir);
+    }
+
+    [Description("Delete an EMPTY directory inside the sandbox. Fails safely if the directory contains any files or subdirectories. Protected system/ directories cannot be deleted.")]
+    public string DeleteDirectory(
+        [Description("Directory path relative to the sandbox root without a 'sandbox/' prefix.")] string relativePath)
+    {
+        if (!_fs.IsAllowed(relativePath))
+            return $"ERR_PATH_NOT_ALLOWED: {relativePath}";
+
+        if (_fs.IsSystemPath(relativePath))
+            return $"ERR_PROTECTED_SYSTEM_PATH: {relativePath}";
+
+        return _fs.DeleteDirectory(relativePath);
     }
 
     [Description("Edit an existing text file inside the sandbox by replacing an exact text block (pass empty newText to remove text, or repeat an adjacent anchor line plus new lines to insert text). Protected system/ files cannot be edited.")]
@@ -79,17 +179,18 @@ public sealed partial class AgentTools
         return _fs.EditFile(relativePath, oldText, newText, replaceAll);
     }
 
-    [Description("Search UTF-8 text files inside the sandbox for a literal substring, returning matching file paths, 1-based line numbers, and line snippets. Skips binary and PDF files (use SearchPdf for .pdf files).")]
+    [Description("Search UTF-8 text files inside the sandbox for a literal substring or regular expression (isRegex=true), returning matching file paths, 1-based line numbers, and line snippets. Skips binary and PDF files (use SearchPdf for .pdf files).")]
     public string SearchFiles(
-        [Description("Literal text substring to search for (not regex).")] string query,
+        [Description("Literal text substring (when isRegex=false) or .NET regular expression pattern (when isRegex=true) to search for.")] string query,
         [Description("Optional file or subdirectory relative to the sandbox root; leave empty to search the entire sandbox.")] string relativePath = "",
         [Description("Set true for case-sensitive matching; false (default) is case-insensitive.")] bool caseSensitive = false,
-        [Description("Maximum number of line matches to return (1-100).")] int maxMatches = 25)
+        [Description("Maximum number of line matches to return (1-100).")] int maxMatches = 25,
+        [Description("Set true to interpret query as a regular expression; false (default) performs a literal substring search.")] bool isRegex = false)
     {
         if (!string.IsNullOrEmpty(relativePath) && !_fs.IsAllowed(relativePath))
             return $"ERR_PATH_NOT_ALLOWED: {relativePath}";
 
-        return _fs.SearchFiles(query, relativePath, caseSensitive, maxMatches);
+        return _fs.SearchFiles(query, relativePath, caseSensitive, maxMatches, isRegex);
     }
 
     [Description("Compress a sandbox file or subdirectory into a .zip archive inside the sandbox.")]

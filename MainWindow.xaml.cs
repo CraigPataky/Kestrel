@@ -128,6 +128,7 @@ public partial class MainWindow : Window
     {
         public void TriggerEstop() => host._serial.TriggerEmergencyStop();
         public void ForceWake() => host._chrono.TriggerEarlyWake("OPERATOR_CONSOLE_OVERRIDE");
+        public bool AdvanceMailPoll() => host._chrono.AdvanceMailPoll();
 
         public void StartWindowDrag() => host.Dispatcher.Invoke(() =>
         {

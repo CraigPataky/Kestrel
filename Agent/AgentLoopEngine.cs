@@ -696,8 +696,9 @@ public sealed class AgentLoopEngine : IDisposable
         };
 
         _memory.SetState("last_episode_summary", JsonSerializer.Serialize(summary));
-        _memory.WriteJournalEntry(
-            $"[LOOP] Episode {episode} ended ({result.Reason}). Sleep={result.RequestedSleepMinutes?.ToString("F2") ?? "none"}m. " +
+        _memory.WriteAuditEntry(
+            "LOOP",
+            $"Episode {episode} ended ({result.Reason}). Sleep={result.RequestedSleepMinutes?.ToString("F2") ?? "none"}m. " +
             $"Tokens: wake={tokens.WakeTotalTokens:N0} (in={tokens.WakeInputTokens:N0}, out={tokens.WakeOutputTokens:N0}, peakCtx={tokens.PeakContextInputTokens:N0}). " +
             $"Next: {result.NextObjective}");
     }

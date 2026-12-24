@@ -215,6 +215,18 @@
     white-space: nowrap;
   }
   .foot-val.muted { color: var(--text-muted); }
+  .foot-btn {
+    padding: 1px 6px;
+    font-size: 10px;
+    letter-spacing: 0.5px;
+    line-height: 1.4;
+  }
+  .foot-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    border-color: var(--border-hairline);
+    color: var(--text-muted);
+  }
   input {
     background: var(--bg-recess);
     border: 1px solid var(--border-hairline);
@@ -292,6 +304,7 @@
     <div class="foot-item">
       <span class="foot-label">MAIL POLL:</span>
       <span id="foot-mail-poll" class="foot-val muted">--</span>
+      <button id="mail-poll-soon-btn" class="foot-btn" onclick="advanceMailPoll()" disabled title="Advance the next sleep mail poll countdown to 1 second">POLL 1S</button>
     </div>
     <div class="foot-item">
       <span class="foot-label">LOCAL:</span>
@@ -342,6 +355,11 @@
     if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-alert">LOOP</span> ${result}`);
   }
 
+  function advanceMailPoll() {
+    beep(640, 0.04);
+    bridge?.AdvanceMailPoll();
+  }
+
   function escapeHtml(value) {
     return String(value ?? '')
       .replace(/&/g, '&amp;')
@@ -367,6 +385,7 @@
   const footModelEl = document.getElementById('foot-model');
   const footSandboxEl = document.getElementById('foot-sandbox');
   const footMailPollEl = document.getElementById('foot-mail-poll');
+  const mailPollSoonBtn = document.getElementById('mail-poll-soon-btn');
   const footClockEl = document.getElementById('foot-clock');
   const tokenHudEl = document.getElementById('token-hud');
   const tokenReadoutEl = document.getElementById('token-readout');
@@ -454,6 +473,10 @@
     const nowMs = Date.now();
     if (footClockEl) footClockEl.textContent = formatLocalDateTime(nowMs);
     if (!footMailPollEl) return;
+
+    if (mailPollSoonBtn) {
+      mailPollSoonBtn.disabled = !(mailTelemetry.enabled && mailTelemetry.sleeping && mailTelemetry.nextPollMs);
+    }
 
     const lastStr = mailTelemetry.lastPollMs ? formatLocalTime(mailTelemetry.lastPollMs) : 'NONE';
     if (!mailTelemetry.enabled) {

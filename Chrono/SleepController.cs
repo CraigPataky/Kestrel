@@ -20,6 +20,7 @@ public sealed class SleepController
     private readonly object _gate = new();
 
     private CancellationTokenSource? _wakeCts;
+    private CancellationTokenSource? _pollNowCts;
     private string? _interruptReason;
 
     public bool IsSleeping
@@ -62,10 +63,10 @@ public sealed class SleepController
 
         _memory.SetState("wake_objective", JsonSerializer.Serialize(cleanObjective));
         _memory.SetState("scheduled_wake_utc", JsonSerializer.Serialize(wakeUtc.ToString("O")));
-        _memory.JournalAppend("CHRONO", $"Entering sleep for {clamped:F2}m. Next wake objective: {cleanObjective}");
+        _memory.WriteAuditEntry("CHRONO", $"Entering sleep for {clamped:F2}m. Next wake objective: {cleanObjective}");
 
         var initialPollEnabled = _mail.IsSleepPollingEnabled();
-        DateTimeOffset? initialNextPollUtc = initialPollEnabled
+        DateTimeOffset? nextPollUtc = initialPollEnabled
             ? DateTimeOffset.UtcNow + MinTimeSpan(TimeSpan.FromMinutes(clamped), _mail.GetPollInterval())
             : null;
 
@@ -76,26 +77,30 @@ public sealed class SleepController
             wakeUtc,
             objective = cleanObjective,
             mailPollEnabled = initialPollEnabled,
-            nextMailPollUtc = initialNextPollUtc
+            nextMailPollUtc = nextPollUtc
         });
 
         CancellationTokenSource wakeCts;
+        CancellationTokenSource pollNowCts;
         lock (_gate)
         {
             _interruptReason = null;
             wakeCts = new CancellationTokenSource();
+            pollNowCts = new CancellationTokenSource();
             _wakeCts = wakeCts;
+            _pollNowCts = pollNowCts;
         }
 
         string reason = "TIMER_EXPIRED";
         bool stopRequested = false;
-        WaitHandle[] handles = [stopToken.WaitHandle, wakeCts.Token.WaitHandle];
+        WaitHandle[] handles = [stopToken.WaitHandle, wakeCts.Token.WaitHandle, pollNowCts.Token.WaitHandle];
 
         try
         {
             while (true)
             {
-                var remaining = wakeUtc - DateTimeOffset.UtcNow;
+                var now = DateTimeOffset.UtcNow;
+                var remaining = wakeUtc - now;
                 if (remaining <= TimeSpan.Zero)
                 {
                     reason = "TIMER_EXPIRED";
@@ -103,9 +108,24 @@ public sealed class SleepController
                 }
 
                 var pollEnabled = _mail.IsSleepPollingEnabled();
-                var waitSlice = pollEnabled
-                    ? MinTimeSpan(remaining, _mail.GetPollInterval())
-                    : remaining;
+                TimeSpan waitSlice;
+                if (pollEnabled)
+                {
+                    if (nextPollUtc is null)
+                    {
+                        nextPollUtc = now + MinTimeSpan(remaining, _mail.GetPollInterval());
+                    }
+
+                    var untilPoll = nextPollUtc.Value - now;
+                    waitSlice = untilPoll <= TimeSpan.Zero
+                        ? TimeSpan.Zero
+                        : MinTimeSpan(remaining, untilPoll);
+                }
+                else
+                {
+                    nextPollUtc = null;
+                    waitSlice = remaining;
+                }
 
                 var index = WaitHandle.WaitAny(handles, waitSlice);
 
@@ -125,6 +145,37 @@ public sealed class SleepController
                     break;
                 }
 
+                if (index == 2)
+                {
+                    lock (_gate)
+                    {
+                        var oldPollCts = pollNowCts;
+                        pollNowCts = new CancellationTokenSource();
+                        _pollNowCts = pollNowCts;
+                        handles[2] = pollNowCts.Token.WaitHandle;
+                        oldPollCts.Dispose();
+                    }
+
+                    if (!_mail.IsSleepPollingEnabled())
+                        continue;
+
+                    var targetUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+                    if (targetUtc > wakeUtc)
+                        targetUtc = wakeUtc;
+
+                    nextPollUtc = targetUtc;
+                    _bus.Emit("CHRONO_STATE", new
+                    {
+                        mode = "STANDBY",
+                        durationMinutes = clamped,
+                        wakeUtc,
+                        objective = cleanObjective,
+                        mailPollEnabled = true,
+                        nextMailPollUtc = nextPollUtc
+                    });
+                    continue;
+                }
+
                 if (DateTimeOffset.UtcNow >= wakeUtc)
                 {
                     reason = "TIMER_EXPIRED";
@@ -139,21 +190,31 @@ public sealed class SleepController
                         reason = $"MAIL_AVAILABLE ({peek.MessageCount} message(s) waiting)";
                         break;
                     }
+
+                    var afterPoll = DateTimeOffset.UtcNow;
+                    var left = wakeUtc - afterPoll;
+                    nextPollUtc = left > TimeSpan.Zero
+                        ? afterPoll + MinTimeSpan(left, _mail.GetPollInterval())
+                        : null;
                 }
             }
         }
         finally
         {
+            CancellationTokenSource? pollToDispose;
             lock (_gate)
             {
                 _wakeCts = null;
+                pollToDispose = _pollNowCts;
+                _pollNowCts = null;
                 _interruptReason = null;
             }
+            pollToDispose?.Dispose();
             wakeCts.Dispose();
         }
 
         _bus.Emit("CHRONO_STATE", new { mode = "ACTIVE", wakeReason = reason });
-        _memory.JournalAppend("CHRONO", $"Wake triggered ({reason}). Objective: {cleanObjective}");
+        _memory.WriteAuditEntry("CHRONO", $"Wake triggered ({reason}). Objective: {cleanObjective}");
 
         var summary = $"WOKE_UP | Reason: {reason} | Utc: {DateTimeOffset.UtcNow:O} | Objective: {cleanObjective}";
         ToolTrace.Result(_bus, tool, sw, summary);
@@ -162,6 +223,25 @@ public sealed class SleepController
     }
 
     private static TimeSpan MinTimeSpan(TimeSpan a, TimeSpan b) => a <= b ? a : b;
+
+    public bool AdvanceMailPoll()
+    {
+        if (!_mail.IsSleepPollingEnabled())
+            return false;
+
+        lock (_gate)
+        {
+            if (_wakeCts is not { IsCancellationRequested: false })
+                return false;
+
+            if (_pollNowCts is { IsCancellationRequested: false })
+            {
+                _pollNowCts.Cancel();
+            }
+
+            return true;
+        }
+    }
 
     public void TriggerEarlyWake(string reason = "OPERATOR_OVERRIDE")
     {

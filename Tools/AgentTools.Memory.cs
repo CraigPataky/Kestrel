@@ -20,7 +20,7 @@ public sealed partial class AgentTools
     public string GetAllState()
         => _memory.GetAllState();
 
-    [Description("Append a permanent timestamped entry to the rolling logbook (keeps the newest 25 entries).")]
+    [Description("Append a permanent timestamped entry to the rolling logbook (keeps the newest 100 entries).")]
     public string WriteJournalEntry(
         [Description("Concise logbook note of actions taken, observations, or findings.")] string narrative)
         => _memory.WriteJournalEntry(narrative);
