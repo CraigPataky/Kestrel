@@ -157,6 +157,28 @@
     word-break: break-word;
     user-select: text;
   }
+  .trace-feed.minimal-trace .trace-verbose { display: none; }
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .header-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+    font-weight: normal;
+    letter-spacing: 0.5px;
+    font-size: 10px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .header-toggle input[type="checkbox"] {
+    margin: 0;
+    accent-color: var(--amber);
+    cursor: pointer;
+  }
   /* Optical Reticle Viewport */
   .optics-box {
     height: 220px;
@@ -236,6 +258,39 @@
     font-size: 12px;
   }
   input:focus { outline: none; border-color: var(--amber); }
+  .comment-toast {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0.97);
+    max-width: min(640px, 78vw);
+    padding: 14px 20px;
+    background: rgba(14, 16, 20, 0.94);
+    border: 1px solid var(--amber);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    color: var(--text-main);
+    font-size: 13px;
+    line-height: 1.45;
+    text-align: center;
+    white-space: pre-wrap;
+    word-break: break-word;
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+  }
+  .comment-toast.visible {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .comment-toast-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: var(--amber);
+    font-weight: bold;
+  }
 </style>
 </head>
 <body>
@@ -270,14 +325,23 @@
     <section class="slab">
       <div class="slab-header"><span>EMAIL ACTIVITY</span><span>COMPACT</span></div>
       <div id="mail-feed" class="log-feed compact-feed"></div>
-      <div class="slab-header"><span>AGENT TOOL TRACE</span><span id="loop-status">LOOP: IDLE</span></div>
+      <div class="slab-header">
+        <span>AGENT TOOL TRACE</span>
+        <span class="header-right">
+          <label class="header-toggle" title="Show planner, token, context, step, config, and loop state entries">
+            <input id="verbose-trace-toggle" type="checkbox" onchange="toggleVerboseTrace(this.checked)" />
+            VERBOSE TRACE
+          </label>
+          <span id="loop-status">LOOP: IDLE</span>
+        </span>
+      </div>
       <div class="loop-controls">
         <input id="loop-objective" value="Orient yourself and carry out your job description." style="flex: 1;" />
         <input id="loop-steps" value="40" style="width: 62px;" />
         <button onclick="startLoop()">RUN</button>
         <button onclick="stopLoop()">HALT</button>
       </div>
-      <div id="tool-feed" class="log-feed trace-feed"></div>
+      <div id="tool-feed" class="log-feed trace-feed minimal-trace"></div>
     </section>
 
     <section class="slab">
@@ -311,6 +375,11 @@
       <span id="foot-clock" class="foot-val">--:--:--</span>
     </div>
   </footer>
+
+  <div id="comment-toast" class="comment-toast" aria-live="polite">
+    <span class="comment-toast-label">AGENT COMMENT</span>
+    <span id="comment-toast-text"></span>
+  </div>
 
 <script>
   const bridge = window.chrome?.webview?.hostObjects?.kestrelBridge;
@@ -347,12 +416,18 @@
     const objective = document.getElementById('loop-objective').value || 'Orient yourself and carry out your job description.';
     const maxSteps = parseInt(document.getElementById('loop-steps').value || '40', 10);
     const result = bridge?.StartAgentLoop(objective, Number.isNaN(maxSteps) ? 40 : maxSteps);
-    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-call">LOOP</span> ${result}`);
+    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-call">LOOP</span> ${result}`, 'trace-verbose');
   }
 
   function stopLoop() {
     const result = bridge?.StopAgentLoop('OPERATOR_STOP');
-    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-alert">LOOP</span> ${result}`);
+    if (result) appendRow('tool-feed', `<span class="ts">[${formatLocalTime(Date.now())}]</span> <span class="tag-alert">LOOP</span> ${result}`, 'trace-verbose');
+  }
+
+  function toggleVerboseTrace(enabled) {
+    const feed = document.getElementById('tool-feed');
+    if (!feed) return;
+    feed.classList.toggle('minimal-trace', !enabled);
   }
 
   function advanceMailPoll() {
@@ -368,10 +443,10 @@
       .replace(/"/g, '&quot;');
   }
 
-  function appendRow(containerId, html) {
+  function appendRow(containerId, html, extraClass = '') {
     const el = document.getElementById(containerId);
     const div = document.createElement('div');
-    div.className = 'entry';
+    div.className = extraClass ? `entry ${extraClass}` : 'entry';
     div.innerHTML = html;
     el.prepend(div);
   }
@@ -387,6 +462,22 @@
   const footMailPollEl = document.getElementById('foot-mail-poll');
   const mailPollSoonBtn = document.getElementById('mail-poll-soon-btn');
   const footClockEl = document.getElementById('foot-clock');
+  const commentToastEl = document.getElementById('comment-toast');
+  const commentToastTextEl = document.getElementById('comment-toast-text');
+  let commentToastTimer = null;
+
+  function showCommentToast(message, durationMs = 3500) {
+    if (!commentToastEl || !commentToastTextEl) return;
+    const text = String(message ?? '').trim();
+    if (!text) return;
+    commentToastTextEl.textContent = text;
+    commentToastEl.classList.add('visible');
+    if (commentToastTimer) clearTimeout(commentToastTimer);
+    commentToastTimer = setTimeout(() => {
+      commentToastEl.classList.remove('visible');
+      commentToastTimer = null;
+    }, durationMs);
+  }
   const tokenHudEl = document.getElementById('token-hud');
   const tokenReadoutEl = document.getElementById('token-readout');
 
@@ -559,16 +650,20 @@
       const cat = payload.cat ? `[${payload.cat}] ` : '';
       appendRow('journal-feed', `<span class="ts">[${now}]</span> ${cat}${note}`);
     }
-    if (type === 'AGENT_COMMENT')
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">COMMENT</span><span class="trace-block">${payload.note}</span>`);
+    if (type === 'AGENT_COMMENT') {
+      const note = payload.note ?? '';
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">COMMENT</span><span class="trace-block">${escapeHtml(note)}</span>`);
+      showCommentToast(note);
+    }
     if (type === 'AGENT_LOOP_STEP')
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">STEP</span> #${payload.step} <span class="trace-block">OBJ: ${payload.objective}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">STEP</span> #${payload.step} <span class="trace-block">OBJ: ${payload.objective}</span>`, 'trace-verbose');
     if (type === 'AGENT_LOOP_STATE') {
       document.getElementById('loop-status').textContent = `LOOP: ${payload.mode}`;
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">LOOP ${payload.mode}</span> <span class="trace-block">${JSON.stringify(payload)}</span>`);
+      const cls = payload.mode === 'FAULTED' ? '' : 'trace-verbose';
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-tx">LOOP ${payload.mode}</span> <span class="trace-block">${JSON.stringify(payload)}</span>`, cls);
     }
     if (type === 'AGENT_CONTEXT_BUDGET') {
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONTEXT</span> <b>${payload.tool}</b><span class="trace-block">invocations=${payload.invocations} prompt=${payload.promptChars} in=${payload.inputChars} out=${payload.outputChars} total=${payload.totalChars}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONTEXT</span> <b>${payload.tool}</b><span class="trace-block">invocations=${payload.invocations} prompt=${payload.promptChars} in=${payload.inputChars} out=${payload.outputChars} total=${payload.totalChars}</span>`, 'trace-verbose');
     }
     if (type === 'AGENT_TOKEN_USAGE') {
       updateTokenHud(payload);
@@ -582,7 +677,8 @@
         const stepTag = payload.step ? ` #${payload.step}` : '';
         appendRow('tool-feed',
           `<span class="ts">[${now}]</span> <span class="tag-tx">TOKENS</span> <b>${escapeHtml(payload.source)}${stepTag}</b>` +
-          `<span class="trace-block">turn=+${turnTotal.toLocaleString()} (in=${turnIn.toLocaleString()} out=${turnOut.toLocaleString()}) | ctx=${ctx.toLocaleString()} (peak=${peak.toLocaleString()}) | wake=${wakeTotal.toLocaleString()}</span>`);
+          `<span class="trace-block">turn=+${turnTotal.toLocaleString()} (in=${turnIn.toLocaleString()} out=${turnOut.toLocaleString()}) | ctx=${ctx.toLocaleString()} (peak=${peak.toLocaleString()}) | wake=${wakeTotal.toLocaleString()}</span>`,
+          'trace-verbose');
       }
     }
     if (type === 'AGENT_TOKEN_BUDGET_ALERT') {
@@ -594,10 +690,10 @@
         `<span class="trace-block">${escapeHtml(payload.reason)}${extra}</span>`);
     }
     if (type === 'AGENT_PLANNER_STATUS') {
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PLANNER</span><span class="trace-block">${JSON.stringify(payload)}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">PLANNER</span><span class="trace-block">${JSON.stringify(payload)}</span>`, 'trace-verbose');
     }
     if (type === 'AGENT_PLANNER_RAW') {
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">PLANNER RAW</span><span class="trace-block">${payload.text}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">PLANNER RAW</span><span class="trace-block">${payload.text}</span>`, 'trace-verbose');
     }
     if (type === 'CONFIG_LOADED') {
       const callsignEl = document.getElementById('hud-callsign');
@@ -617,7 +713,7 @@
       mailTelemetry.enabled = Boolean(payload.mailEnabled);
       if (typeof payload.mailPollMinutes === 'number') mailTelemetry.pollMinutes = payload.mailPollMinutes;
       refreshFooterTelemetry();
-      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${escapeHtml(payload.path)} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`);
+      appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${escapeHtml(payload.path)} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`, 'trace-verbose');
     }
     if (type === 'TX_ARM_STATE') {
       const lbl = document.getElementById('tx-state');
@@ -625,8 +721,10 @@
       lbl.style.color = payload.armed ? 'var(--amber)' : 'var(--text-muted)';
     }
     if (type === 'CHRONO_STATE') {
+      const wakeMs = payload.wakeUtc ? Date.parse(payload.wakeUtc) : NaN;
+      const wakeLabel = Number.isNaN(wakeMs) ? (payload.wakeUtc ?? '--') : formatLocalDateTime(wakeMs);
       document.getElementById('chrono-status').textContent =
-        payload.mode === 'STANDBY' ? `STATE: STANDBY // WAKE: ${payload.wakeUtc}` : `STATE: ACTIVE (${payload.wakeReason})`;
+        payload.mode === 'STANDBY' ? `STATE: STANDBY // WAKE: ${wakeLabel}` : `STATE: ACTIVE (${payload.wakeReason})`;
       mailTelemetry.sleeping = payload.mode === 'STANDBY';
       if (typeof payload.mailPollEnabled === 'boolean') mailTelemetry.enabled = payload.mailPollEnabled;
       mailTelemetry.nextPollMs = payload.nextMailPollUtc ? Date.parse(payload.nextMailPollUtc) : null;
