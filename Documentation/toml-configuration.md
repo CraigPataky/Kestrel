@@ -21,6 +21,7 @@ Main harness configuration file. Uses strict `snake_case` section and key names.
 | `callsign` | string | `"KESTREL-01"` | Agent callsign displayed in the window title bar, HUD banner, and `GetEnvironmentInfo`. |
 | `sandbox_root` | string | `"C:\\kestrel\\agents\\default"` | Seeded with the agent directory on first run, but always dynamically bound at startup to the active agent folder so cloned folders remain portable. |
 | `enable_audio_synth` | bool | `true` | Reserved toggle for HUD synthesized audio feedback. |
+| `enable_comment_tts` | bool | `false` | Speaks `Comment(...)` messages synchronously via Windows SAPI (`System.Speech`) until finished (also toggleable live via the HUD `COMMENT TTS` checkbox). |
 
 ### `[llm]`
 Fallback LLM configuration. Any key present in `system/llmcredentials.toml` overrides the corresponding `[llm]` key here.

@@ -305,9 +305,13 @@
   </header>
 
   <div class="safety-bar">
-    <div>
-      ACTUATOR TX GATE: <span id="tx-state" style="color: var(--text-muted); font-weight: bold;">SAFE (READ-ONLY)</span>
-      <button id="arm-btn" onclick="toggleArm()" style="margin-left: 10px;">ARM SERIAL TX</button>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span>ACTUATOR TX GATE: <span id="tx-state" style="color: var(--text-muted); font-weight: bold;">SAFE (READ-ONLY)</span></span>
+      <button id="arm-btn" onclick="toggleArm()">ARM SERIAL TX</button>
+      <label class="header-toggle" title="Speak Comment(...) messages synchronously via Windows SAPI until finished">
+        <input id="comment-tts-toggle" type="checkbox" onchange="toggleCommentTts(this.checked)" />
+        COMMENT TTS
+      </label>
     </div>
     <div id="token-hud" class="token-hud" title="Per-wake LLM token usage (resets to 0 on sleep)">
       <span class="token-label">WAKE TOKENS:</span>
@@ -435,6 +439,11 @@
     bridge?.AdvanceMailPoll();
   }
 
+  function toggleCommentTts(enabled) {
+    beep(enabled ? 760 : 400, 0.04);
+    bridge?.SetCommentTts(Boolean(enabled));
+  }
+
   function escapeHtml(value) {
     return String(value ?? '')
       .replace(/&/g, '&amp;')
@@ -464,19 +473,31 @@
   const footClockEl = document.getElementById('foot-clock');
   const commentToastEl = document.getElementById('comment-toast');
   const commentToastTextEl = document.getElementById('comment-toast-text');
+  const commentTtsToggleEl = document.getElementById('comment-tts-toggle');
   let commentToastTimer = null;
 
-  function showCommentToast(message, durationMs = 3500) {
+  function showCommentToast(message, waitForDone = false) {
     if (!commentToastEl || !commentToastTextEl) return;
     const text = String(message ?? '').trim();
     if (!text) return;
     commentToastTextEl.textContent = text;
     commentToastEl.classList.add('visible');
     if (commentToastTimer) clearTimeout(commentToastTimer);
+    // When speaking synchronously, hold the toast on screen until AGENT_COMMENT_DONE (with a safety cap).
+    const timeoutMs = waitForDone ? 46000 : 3500;
     commentToastTimer = setTimeout(() => {
       commentToastEl.classList.remove('visible');
       commentToastTimer = null;
-    }, durationMs);
+    }, timeoutMs);
+  }
+
+  function hideCommentToastSoon(delayMs = 800) {
+    if (!commentToastEl) return;
+    if (commentToastTimer) clearTimeout(commentToastTimer);
+    commentToastTimer = setTimeout(() => {
+      commentToastEl.classList.remove('visible');
+      commentToastTimer = null;
+    }, delayMs);
   }
   const tokenHudEl = document.getElementById('token-hud');
   const tokenReadoutEl = document.getElementById('token-readout');
@@ -653,7 +674,13 @@
     if (type === 'AGENT_COMMENT') {
       const note = payload.note ?? '';
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">COMMENT</span><span class="trace-block">${escapeHtml(note)}</span>`);
-      showCommentToast(note);
+      showCommentToast(note, Boolean(payload.speaking));
+    }
+    if (type === 'AGENT_COMMENT_DONE') {
+      hideCommentToastSoon(800);
+    }
+    if (type === 'COMMENT_TTS_STATE') {
+      if (commentTtsToggleEl) commentTtsToggleEl.checked = Boolean(payload.enabled);
     }
     if (type === 'AGENT_LOOP_STEP')
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-call">STEP</span> #${payload.step} <span class="trace-block">OBJ: ${payload.objective}</span>`, 'trace-verbose');
@@ -712,6 +739,9 @@
       }
       mailTelemetry.enabled = Boolean(payload.mailEnabled);
       if (typeof payload.mailPollMinutes === 'number') mailTelemetry.pollMinutes = payload.mailPollMinutes;
+      if (commentTtsToggleEl && typeof payload.commentTtsEnabled === 'boolean') {
+        commentTtsToggleEl.checked = payload.commentTtsEnabled;
+      }
       refreshFooterTelemetry();
       appendRow('tool-feed', `<span class="ts">[${now}]</span> <span class="tag-ok">CONFIG</span><span class="trace-block">path=${escapeHtml(payload.path)} minSleep=${payload.minSleepMinutes} maxSleep=${payload.maxSleepMinutes}</span>`, 'trace-verbose');
     }

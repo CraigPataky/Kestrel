@@ -34,6 +34,7 @@
     <PackageReference Include="Google.GenAI" Version="2.3.0" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="System.Management" Version="11.0.0" />
+    <PackageReference Include="System.Speech" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup>

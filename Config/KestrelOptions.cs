@@ -15,6 +15,7 @@ public sealed class SystemOptions
     public string Callsign { get; set; } = "KESTREL-01";
     public string SandboxRoot { get; set; } = @"C:\kestrel\agents\default";
     public bool EnableAudioSynth { get; set; } = true;
+    public bool EnableCommentTts { get; set; } = false;
 }
 
 public sealed class LlmOptions

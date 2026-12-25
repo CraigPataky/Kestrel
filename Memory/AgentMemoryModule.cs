@@ -1,5 +1,7 @@
 using System.IO;
+using System.Speech.Synthesis;
 using System.Text.Json;
+using Kestrel.Config;
 using Kestrel.Telemetry;
 
 namespace Kestrel.Memory;
@@ -11,16 +13,25 @@ public sealed class AgentMemoryModule
     private const int JournalMaxEntries = 100;
     private const string AuditPath = "system/audit.txt";
     private const int AuditMaxEntries = 2000;
+    private const int MaxSpokenCommentChars = 400;
+    private static readonly TimeSpan CommentTtsTimeout = TimeSpan.FromSeconds(45);
 
     private readonly SandboxFileSystem _fs;
     private readonly ITelemetryBus _bus;
     private readonly object _gate = new();
+    private readonly object _ttsRunGate = new();
+    private readonly object _ttsSynthGate = new();
     private readonly Dictionary<string, JsonElement> _state;
+    private volatile bool _commentTtsEnabled;
+    private SpeechSynthesizer? _activeSynth;
 
-    public AgentMemoryModule(SandboxFileSystem fs, ITelemetryBus bus)
+    public bool CommentTtsEnabled => _commentTtsEnabled;
+
+    public AgentMemoryModule(LoadedConfig config, SandboxFileSystem fs, ITelemetryBus bus)
     {
         _fs = fs;
         _bus = bus;
+        _commentTtsEnabled = config.Options.System.EnableCommentTts;
 
         var path = _fs.ResolveSafePath(StatePath);
         _state = File.Exists(path)
@@ -28,14 +39,119 @@ public sealed class AgentMemoryModule
             : new();
     }
 
-    public string Comment(string message)
+    public void SetCommentTtsEnabled(bool enabled)
     {
+        _commentTtsEnabled = enabled;
+        if (!enabled)
+        {
+            lock (_ttsSynthGate)
+            {
+                try
+                {
+                    _activeSynth?.SpeakAsyncCancelAll();
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        _bus.Emit("COMMENT_TTS_STATE", new { enabled });
+    }
+
+    public string Comment(string message, CancellationToken cancellationToken = default)
+    {
+        var ts = DateTimeOffset.UtcNow.ToString("O");
+        var shouldSpeak = _commentTtsEnabled && !string.IsNullOrWhiteSpace(message) && !cancellationToken.IsCancellationRequested;
+
         _bus.Emit("AGENT_COMMENT", new
         {
-            ts = DateTimeOffset.UtcNow.ToString("O"),
-            note = message
+            ts,
+            note = message,
+            speaking = shouldSpeak
         });
-        return "COMMENT_NOTED";
+
+        if (!shouldSpeak)
+            return "COMMENT_NOTED";
+
+        var spokenText = PrepareTextForSpeech(message);
+        if (string.IsNullOrWhiteSpace(spokenText))
+        {
+            _bus.Emit("AGENT_COMMENT_DONE", new { ts });
+            return "COMMENT_NOTED";
+        }
+
+        try
+        {
+            SpeakBlocking(spokenText, cancellationToken);
+            return "COMMENT_NOTED";
+        }
+        catch (Exception ex)
+        {
+            return $"COMMENT_NOTED (TTS_ERROR: {ex.Message})";
+        }
+        finally
+        {
+            _bus.Emit("AGENT_COMMENT_DONE", new { ts });
+        }
+    }
+
+    private void SpeakBlocking(string text, CancellationToken cancellationToken)
+    {
+        lock (_ttsRunGate)
+        {
+            if (!_commentTtsEnabled || cancellationToken.IsCancellationRequested)
+                return;
+
+            using var synth = new SpeechSynthesizer();
+            synth.SetOutputToDefaultAudioDevice();
+            using var done = new ManualResetEventSlim(false);
+            synth.SpeakCompleted += (_, _) => done.Set();
+
+            lock (_ttsSynthGate)
+            {
+                if (!_commentTtsEnabled || cancellationToken.IsCancellationRequested)
+                    return;
+
+                _activeSynth = synth;
+                synth.SpeakAsync(text);
+            }
+
+            try
+            {
+                var signaled = WaitHandle.WaitAny(
+                    [done.WaitHandle, cancellationToken.WaitHandle],
+                    CommentTtsTimeout);
+
+                if (signaled != 0)
+                {
+                    synth.SpeakAsyncCancelAll();
+                    done.Wait(1000);
+                }
+            }
+            finally
+            {
+                lock (_ttsSynthGate)
+                {
+                    if (ReferenceEquals(_activeSynth, synth))
+                        _activeSynth = null;
+                }
+            }
+        }
+    }
+
+    private static string PrepareTextForSpeech(string raw)
+    {
+        var collapsed = string.Join(
+            ' ',
+            raw.Replace("\r", " ")
+               .Replace("\n", " ")
+               .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        if (collapsed.Length > MaxSpokenCommentChars)
+            collapsed = collapsed[..MaxSpokenCommentChars].TrimEnd();
+
+        return collapsed;
     }
 
     public string SetState(string key, string jsonValue)

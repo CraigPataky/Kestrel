@@ -8,6 +8,7 @@ using Kestrel.Config;
 using Kestrel.Documents;
 using Kestrel.Hardware;
 using Kestrel.Host;
+using Kestrel.Memory;
 using Kestrel.Telemetry;
 using Microsoft.Web.WebView2.Core;
 
@@ -18,6 +19,7 @@ public partial class MainWindow : Window
     private readonly LoadedConfig _config;
     private readonly KestrelRuntimeHost _runtime;
     private readonly WebViewTelemetryBus _telemetryBus;
+    private readonly AgentMemoryModule _memory;
     private readonly AgentLoopEngine _loop;
     private readonly SleepController _chrono;
     private readonly SerialNodeManager _serial;
@@ -29,6 +31,7 @@ public partial class MainWindow : Window
         LoadedConfig config,
         KestrelRuntimeHost runtime,
         WebViewTelemetryBus telemetryBus,
+        AgentMemoryModule memory,
         AgentLoopEngine loop,
         SleepController chrono,
         SerialNodeManager serial,
@@ -38,6 +41,7 @@ public partial class MainWindow : Window
         _config = config;
         _runtime = runtime;
         _telemetryBus = telemetryBus;
+        _memory = memory;
         _loop = loop;
         _chrono = chrono;
         _serial = serial;
@@ -129,6 +133,7 @@ public partial class MainWindow : Window
         public void TriggerEstop() => host._serial.TriggerEmergencyStop();
         public void ForceWake() => host._chrono.TriggerEarlyWake("OPERATOR_CONSOLE_OVERRIDE");
         public bool AdvanceMailPoll() => host._chrono.AdvanceMailPoll();
+        public void SetCommentTts(bool enabled) => host._memory.SetCommentTtsEnabled(enabled);
 
         public void StartWindowDrag() => host.Dispatcher.Invoke(() =>
         {

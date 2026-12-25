@@ -1,14 +1,14 @@
 using System.ComponentModel;
 
-
 namespace Kestrel.Tools;
 
 public sealed partial class AgentTools
 {
     [Description("Show an ephemeral status message on the operator face display. Not saved to memory; use WriteJournalEntry for persistent notes.")]
     public string Comment(
-        [Description("Brief plain-text statement of what you observe, think, or plan next.")] string message)
-        => _memory.Comment(message);
+        [Description("Brief plain-text statement of what you observe, think, or plan next.")] string message,
+        CancellationToken cancellationToken = default)
+        => _memory.Comment(message, cancellationToken);
 
     [Description("Persist a small key-value state entry across sleep/wake cycles and reboots. Ideal for counters, flags, or short status values; use WriteFile or WriteJournalEntry for long notes.")]
     public string SetState(
@@ -27,6 +27,6 @@ public sealed partial class AgentTools
 
     [Description("Read the most recent journal entries from the rolling logbook, newest first.")]
     public string ReadJournalEntries(
-        [Description("Number of recent entries to return (1-25).")] int count = 10)
+        [Description("Number of recent entries to return (1-100).")] int count = 10)
         => _memory.ReadJournalEntries(count);
 }
